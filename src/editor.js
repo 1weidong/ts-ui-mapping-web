@@ -337,6 +337,13 @@ const renderSelection = () => {
   byId('group-id').readOnly = Boolean(state.activeFile)
 }
 
+/**
+ * 读取源接口对应的 Element Plus 透传来源。
+ * @param member 组件的属性、事件或插槽。
+ * @returns 要标注的底层组件来源。
+ */
+const elementPlusOrigin = (member) => (/^El[A-Z]\w* 透传$/.test(member.origin) ? member.origin : '')
+
 /** 刷新当前接口类别及两侧组件的对照表。 */
 const renderInterfaces = () => {
   /** 展示明确选择的接口类别。 */
@@ -359,9 +366,11 @@ const renderInterfaces = () => {
         kind === 'props' ? member.values.map((value) => JSON.stringify(value)).join(' | ') || member.type : member.signature
       /** 属性默认值来自发布包类型或声明。 */
       const defaultValue = member.defaultValue
+      const origin = component.side === 'source' && elementPlusOrigin(member)
       return element('tr', {}, [
         element('td', {}, [
           element('code', { text: prefix + member.name }),
+          ...(origin ? [element('span', { className: 'member-note', text: origin })] : []),
           ...(member.required || member.deprecated
             ? [
                 element('span', {
@@ -601,7 +610,7 @@ const renderMemberRule = (kind, row, source, target) => {
       `源${kindLabel}`,
       choice(
         `${id}-from`,
-        origins.map(({ name }) => [name, name]),
+        origins.map((member) => [member.name, [member.name, elementPlusOrigin(member)].filter(Boolean).join(' · ')]),
         row.from,
         (value) => {
           updateRules(() => {
