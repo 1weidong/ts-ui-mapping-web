@@ -309,10 +309,10 @@ const renderComponentSelect = (side) => {
     filtered.length ? '请选择组件' : '暂无匹配组件',
   )
   control.disabled = !filtered.length
-  if (side === 'reference') {
-    byId('reference-field').hidden = !options.length
-    byId('reference-library').textContent = ['Element Plus', catalog?.referenceVersion].filter(Boolean).join(' ')
-  }
+  /** 组件库版本跟随各下拉框所用的接口目录。 */
+  const version = side === 'reference' ? catalog?.referenceVersion : catalog?.versions[packages[side]]
+  byId(`${side}-library`).textContent = [sideLabels[side], version].filter(Boolean).join(' ')
+  if (side === 'reference') byId('reference-field').hidden = !options.length
 }
 
 /** 根据加载目录与组件状态刷新选择区。 */
@@ -887,8 +887,8 @@ const render = () => {
  * @returns 可加入目录列表的组件接口。
  */
 const readCatalog = async (url, optional = false) => {
-  /** 本机全量快照按需生成。 */
-  const response = await fetch(url)
+  /** 刷新时重新验证快照，获取站点刚发布的版本。 */
+  const response = await fetch(url, { cache: 'no-cache' })
   if (optional && response.status === 404) return null
   if (!response.ok) throw new Error(`无法读取 ${url.pathname.split('/').at(-1)}。`)
   /** 页面只使用通过校验的组件契约。 */
@@ -917,7 +917,7 @@ const loadPublishedCatalogs = async () => {
   }
   try {
     /** 清单固定列出可发布的快照文件。 */
-    const response = await fetch(new URL('index.json', directory))
+    const response = await fetch(new URL('index.json', directory), { cache: 'no-cache' })
     if (!response.ok) throw new Error('无法读取已发布的接口清单。')
     const files = await response.json()
     if (!Array.isArray(files) || files.some((file) => typeof file !== 'string' || !/^[\w.-]+\.json$/.test(file))) {
