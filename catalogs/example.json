@@ -2,31 +2,348 @@
   "schemaVersion": 1,
   "label": "提示条示例",
   "demo": true,
-  "versions": { "@tapstitch/ts-ui": "1.0.349", "@tapstitch/td-ui": "1.0.7" },
+  "versions": {
+    "@tapstitch/ts-ui": "1.0.349",
+    "@tapstitch/td-ui": "2.0.1"
+  },
   "referenceVersion": "2.11.9",
   "components": [
     {
       "name": "TsAlert",
       "side": "source",
-      "references": ["ElAlert"],
+      "references": [
+        "ElAlert"
+      ],
       "props": [
         {
-          "name": "type",
-          "type": "提示类型",
-          "kinds": ["string"],
-          "values": ["info", "success", "warning", "error"],
-          "defaultValue": { "state": "known", "value": "info" }
+          "name": "styleType",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "style-type",
+          "type": "\"banner\" | \"notification\"",
+          "kinds": [
+            "string"
+          ],
+          "values": [
+            "banner",
+            "notification"
+          ],
+          "defaultValue": {
+            "state": "known",
+            "value": "banner"
+          }
         },
-        { "name": "title", "type": "string", "kinds": ["string"], "defaultValue": { "state": "known", "value": "" } },
-        { "name": "description", "type": "string", "kinds": ["string"], "defaultValue": { "state": "known", "value": "" } },
-        { "name": "activeText", "type": "操作文案", "kinds": [], "defaultValue": { "state": "absent" } },
-        { "name": "closable", "type": "boolean", "kinds": ["boolean"], "defaultValue": { "state": "known", "value": true } },
-        { "name": "showIcon", "type": "boolean", "kinds": ["boolean"], "defaultValue": { "state": "known", "value": true } }
+        {
+          "name": "type",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "type",
+          "type": "\"info\" | \"infoBlue\" | \"success\" | \"warning\" | \"error\" | \"defaultBlack\" | \"defaultGray\"",
+          "kinds": [
+            "string"
+          ],
+          "values": [
+            "info",
+            "infoBlue",
+            "success",
+            "warning",
+            "error",
+            "defaultBlack",
+            "defaultGray"
+          ],
+          "defaultValue": {
+            "state": "known",
+            "value": "info"
+          }
+        },
+        {
+          "name": "title",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "title",
+          "type": "string",
+          "kinds": [
+            "string"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": ""
+          }
+        },
+        {
+          "name": "description",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "description",
+          "type": "string",
+          "kinds": [
+            "string"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": ""
+          }
+        },
+        {
+          "name": "icon",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "icon",
+          "type": "string",
+          "kinds": [
+            "string"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": ""
+          }
+        },
+        {
+          "name": "showIcon",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "show-icon",
+          "type": "boolean",
+          "kinds": [
+            "boolean"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": true
+          }
+        },
+        {
+          "name": "closable",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "closable",
+          "type": "boolean",
+          "kinds": [
+            "boolean"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": true
+          }
+        },
+        {
+          "name": "closeText",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "close-text",
+          "type": "string",
+          "kinds": [
+            "string"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": ""
+          }
+        },
+        {
+          "name": "effect",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "effect",
+          "type": "\"light\" | \"dark\"",
+          "kinds": [
+            "string"
+          ],
+          "values": [
+            "light",
+            "dark"
+          ],
+          "defaultValue": {
+            "state": "known",
+            "value": "dark"
+          }
+        },
+        {
+          "name": "showActive",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "show-active",
+          "type": "boolean",
+          "kinds": [
+            "boolean"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": true
+          }
+        },
+        {
+          "name": "activeText",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "active-text",
+          "type": "未解析",
+          "kinds": [],
+          "values": [],
+          "defaultValue": {
+            "state": "absent"
+          }
+        },
+        {
+          "name": "customIconColor",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "custom-icon-color",
+          "type": "string",
+          "kinds": [
+            "string"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": ""
+          }
+        },
+        {
+          "name": "actionLayout",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "action-layout",
+          "type": "\"horizontal\" | \"vertical\"",
+          "kinds": [
+            "string"
+          ],
+          "values": [
+            "horizontal",
+            "vertical"
+          ],
+          "defaultValue": {
+            "state": "known",
+            "value": "horizontal"
+          }
+        },
+        {
+          "name": "center",
+          "origin": "ElAlert 透传",
+          "required": false,
+          "deprecated": false,
+          "attribute": "center",
+          "type": "boolean",
+          "kinds": [
+            "boolean"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": false
+          }
+        },
+        {
+          "name": "showAfter",
+          "origin": "ElAlert 透传",
+          "required": false,
+          "deprecated": true,
+          "attribute": "show-after",
+          "type": "number",
+          "kinds": [
+            "number"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "absent"
+          }
+        },
+        {
+          "name": "hideAfter",
+          "origin": "ElAlert 透传",
+          "required": false,
+          "deprecated": true,
+          "attribute": "hide-after",
+          "type": "number",
+          "kinds": [
+            "number"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "absent"
+          }
+        },
+        {
+          "name": "autoClose",
+          "origin": "ElAlert 透传",
+          "required": false,
+          "deprecated": true,
+          "attribute": "auto-close",
+          "type": "number",
+          "kinds": [
+            "number"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "absent"
+          }
+        }
       ],
-      "slots": [{ "name": "title" }, { "name": "default" }, { "name": "active" }],
+      "slots": [
+        {
+          "name": "icon",
+          "origin": "运行时",
+          "required": false,
+          "deprecated": false,
+          "signature": ""
+        },
+        {
+          "name": "title",
+          "origin": "运行时",
+          "required": false,
+          "deprecated": false,
+          "signature": ""
+        },
+        {
+          "name": "default",
+          "origin": "运行时",
+          "required": false,
+          "deprecated": false,
+          "signature": "()"
+        },
+        {
+          "name": "active",
+          "origin": "运行时",
+          "required": false,
+          "deprecated": false,
+          "signature": ""
+        }
+      ],
       "events": [
-        { "name": "on-to-link", "signature": "()" },
-        { "name": "close", "signature": "(event: MouseEvent)" }
+        {
+          "name": "on-to-link",
+          "origin": "运行时",
+          "required": false,
+          "deprecated": false,
+          "signature": "()"
+        },
+        {
+          "name": "close",
+          "origin": "ElAlert 透传",
+          "required": false,
+          "deprecated": false,
+          "signature": "(evt: MouseEvent): any"
+        }
       ]
     },
     {
@@ -34,29 +351,286 @@
       "side": "target",
       "props": [
         {
-          "name": "tone",
-          "type": "提示类型",
-          "kinds": ["string"],
-          "values": ["info", "success", "warning", "danger", "neutral"],
-          "defaultValue": { "state": "known", "value": "neutral" }
+          "name": "open",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "open",
+          "type": "boolean",
+          "kinds": [
+            "boolean"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "absent"
+          }
         },
-        { "name": "title", "type": "string", "kinds": ["string"], "defaultValue": { "state": "known", "value": "" } },
-        { "name": "description", "type": "string", "kinds": ["string"], "defaultValue": { "state": "known", "value": "" } },
-        { "name": "actionLabel", "type": "string", "kinds": ["string"], "defaultValue": { "state": "known", "value": "" } },
-        { "name": "closable", "type": "boolean", "kinds": ["boolean"], "defaultValue": { "state": "known", "value": true } },
+        {
+          "name": "tone",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "tone",
+          "type": "\"success\" | \"warning\" | \"info\" | \"danger\" | \"neutral\"",
+          "kinds": [
+            "string"
+          ],
+          "values": [
+            "success",
+            "warning",
+            "info",
+            "danger",
+            "neutral"
+          ],
+          "defaultValue": {
+            "state": "known",
+            "value": "neutral"
+          }
+        },
+        {
+          "name": "title",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "title",
+          "type": "string",
+          "kinds": [
+            "string"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": ""
+          }
+        },
+        {
+          "name": "description",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "description",
+          "type": "string",
+          "kinds": [
+            "string"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": ""
+          }
+        },
+        {
+          "name": "leadingIcon",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "leading-icon",
+          "type": "boolean",
+          "kinds": [
+            "boolean"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": true
+          }
+        },
+        {
+          "name": "actionLabel",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "action-label",
+          "type": "string",
+          "kinds": [
+            "string"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": ""
+          }
+        },
+        {
+          "name": "actionHref",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "action-href",
+          "type": "string",
+          "kinds": [
+            "string"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": ""
+          }
+        },
+        {
+          "name": "actionDisabled",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "action-disabled",
+          "type": "boolean",
+          "kinds": [
+            "boolean"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": false
+          }
+        },
+        {
+          "name": "closable",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "closable",
+          "type": "boolean",
+          "kinds": [
+            "boolean"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": true
+          }
+        },
         {
           "name": "closeLabel",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "close-label",
           "type": "string",
-          "kinds": ["string"],
-          "defaultValue": { "state": "known", "value": "Dismiss alert" }
+          "kinds": [
+            "string"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": "Dismiss alert"
+          }
         },
-        { "name": "leadingIcon", "type": "boolean", "kinds": ["boolean"], "defaultValue": { "state": "known", "value": true } }
+        {
+          "name": "closeDisabled",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "close-disabled",
+          "type": "boolean",
+          "kinds": [
+            "boolean"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": false
+          }
+        },
+        {
+          "name": "role",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "role",
+          "type": "string",
+          "kinds": [
+            "string"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": "alert"
+          }
+        },
+        {
+          "name": "class",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "class",
+          "type": "ClassValue",
+          "kinds": [
+            "boolean",
+            "string"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": false
+          }
+        }
       ],
-      "slots": [{ "name": "title" }, { "name": "default" }, { "name": "action" }],
+      "slots": [
+        {
+          "name": "default",
+          "origin": "发布类型",
+          "required": false,
+          "deprecated": false,
+          "signature": "(): unknown"
+        },
+        {
+          "name": "title",
+          "origin": "发布类型",
+          "required": false,
+          "deprecated": false,
+          "signature": "(): unknown"
+        },
+        {
+          "name": "description",
+          "origin": "发布类型",
+          "required": false,
+          "deprecated": false,
+          "signature": "(): unknown"
+        },
+        {
+          "name": "leading-icon",
+          "origin": "发布类型",
+          "required": false,
+          "deprecated": false,
+          "signature": "(props: { tone: AlertTone; icon: string; }): unknown"
+        },
+        {
+          "name": "action",
+          "origin": "发布类型",
+          "required": false,
+          "deprecated": false,
+          "signature": "(props: { disabled: boolean; }): unknown"
+        },
+        {
+          "name": "close-icon",
+          "origin": "发布类型",
+          "required": false,
+          "deprecated": false,
+          "signature": "(): unknown"
+        }
+      ],
       "events": [
-        { "name": "action", "signature": "(event: MouseEvent)" },
-        { "name": "close", "signature": "(event: MouseEvent)" },
-        { "name": "update:open", "signature": "(value: boolean)" }
+        {
+          "name": "close",
+          "origin": "发布类型",
+          "required": false,
+          "deprecated": false,
+          "signature": "(event: MouseEvent): any"
+        },
+        {
+          "name": "update:open",
+          "origin": "发布类型",
+          "required": false,
+          "deprecated": false,
+          "signature": "(value: boolean): any"
+        },
+        {
+          "name": "action",
+          "origin": "发布类型",
+          "required": false,
+          "deprecated": false,
+          "signature": "(event: MouseEvent): any"
+        }
       ]
     },
     {
@@ -70,9 +644,14 @@
           "deprecated": false,
           "attribute": "title",
           "type": "string",
-          "kinds": ["string"],
+          "kinds": [
+            "string"
+          ],
           "values": [],
-          "defaultValue": { "state": "known", "value": "" }
+          "defaultValue": {
+            "state": "known",
+            "value": ""
+          }
         },
         {
           "name": "description",
@@ -81,9 +660,14 @@
           "deprecated": false,
           "attribute": "description",
           "type": "string",
-          "kinds": ["string"],
+          "kinds": [
+            "string"
+          ],
           "values": [],
-          "defaultValue": { "state": "known", "value": "" }
+          "defaultValue": {
+            "state": "known",
+            "value": ""
+          }
         },
         {
           "name": "type",
@@ -92,9 +676,20 @@
           "deprecated": false,
           "attribute": "type",
           "type": "\"error\" | \"primary\" | \"success\" | \"warning\" | \"info\"",
-          "kinds": ["string"],
-          "values": ["error", "primary", "success", "warning", "info"],
-          "defaultValue": { "state": "known", "value": "info" }
+          "kinds": [
+            "string"
+          ],
+          "values": [
+            "error",
+            "primary",
+            "success",
+            "warning",
+            "info"
+          ],
+          "defaultValue": {
+            "state": "known",
+            "value": "info"
+          }
         },
         {
           "name": "closable",
@@ -103,9 +698,14 @@
           "deprecated": false,
           "attribute": "closable",
           "type": "EpPropMergeType<BooleanConstructor, unknown, unknown>",
-          "kinds": ["boolean"],
+          "kinds": [
+            "boolean"
+          ],
           "values": [],
-          "defaultValue": { "state": "known", "value": true }
+          "defaultValue": {
+            "state": "known",
+            "value": true
+          }
         },
         {
           "name": "closeText",
@@ -114,9 +714,14 @@
           "deprecated": false,
           "attribute": "close-text",
           "type": "string",
-          "kinds": ["string"],
+          "kinds": [
+            "string"
+          ],
           "values": [],
-          "defaultValue": { "state": "known", "value": "" }
+          "defaultValue": {
+            "state": "known",
+            "value": ""
+          }
         },
         {
           "name": "showIcon",
@@ -125,9 +730,14 @@
           "deprecated": false,
           "attribute": "show-icon",
           "type": "boolean",
-          "kinds": ["boolean"],
+          "kinds": [
+            "boolean"
+          ],
           "values": [],
-          "defaultValue": { "state": "known", "value": false }
+          "defaultValue": {
+            "state": "known",
+            "value": false
+          }
         },
         {
           "name": "center",
@@ -136,9 +746,14 @@
           "deprecated": false,
           "attribute": "center",
           "type": "boolean",
-          "kinds": ["boolean"],
+          "kinds": [
+            "boolean"
+          ],
           "values": [],
-          "defaultValue": { "state": "known", "value": false }
+          "defaultValue": {
+            "state": "known",
+            "value": false
+          }
         },
         {
           "name": "effect",
@@ -147,9 +762,17 @@
           "deprecated": false,
           "attribute": "effect",
           "type": "\"dark\" | \"light\"",
-          "kinds": ["string"],
-          "values": ["dark", "light"],
-          "defaultValue": { "state": "known", "value": "light" }
+          "kinds": [
+            "string"
+          ],
+          "values": [
+            "dark",
+            "light"
+          ],
+          "defaultValue": {
+            "state": "known",
+            "value": "light"
+          }
         },
         {
           "name": "showAfter",
@@ -158,9 +781,13 @@
           "deprecated": true,
           "attribute": "show-after",
           "type": "number",
-          "kinds": ["number"],
+          "kinds": [
+            "number"
+          ],
           "values": [],
-          "defaultValue": { "state": "absent" }
+          "defaultValue": {
+            "state": "absent"
+          }
         },
         {
           "name": "hideAfter",
@@ -169,9 +796,13 @@
           "deprecated": true,
           "attribute": "hide-after",
           "type": "number",
-          "kinds": ["number"],
+          "kinds": [
+            "number"
+          ],
           "values": [],
-          "defaultValue": { "state": "absent" }
+          "defaultValue": {
+            "state": "absent"
+          }
         },
         {
           "name": "autoClose",
@@ -180,27 +811,97 @@
           "deprecated": true,
           "attribute": "auto-close",
           "type": "number",
-          "kinds": ["number"],
+          "kinds": [
+            "number"
+          ],
           "values": [],
-          "defaultValue": { "state": "absent" }
+          "defaultValue": {
+            "state": "absent"
+          }
         }
       ],
       "slots": [
-        { "name": "icon", "origin": "发布类型", "required": false, "deprecated": false, "signature": "(_: {}): any" },
-        { "name": "title", "origin": "发布类型", "required": false, "deprecated": false, "signature": "(_: {}): any" },
-        { "name": "default", "origin": "发布类型", "required": false, "deprecated": false, "signature": "(_: {}): any" }
+        {
+          "name": "icon",
+          "origin": "发布类型",
+          "required": false,
+          "deprecated": false,
+          "signature": "(_: {}): any"
+        },
+        {
+          "name": "title",
+          "origin": "发布类型",
+          "required": false,
+          "deprecated": false,
+          "signature": "(_: {}): any"
+        },
+        {
+          "name": "default",
+          "origin": "发布类型",
+          "required": false,
+          "deprecated": false,
+          "signature": "(_: {}): any"
+        }
       ],
       "events": [
-        { "name": "close", "origin": "发布类型", "required": false, "deprecated": false, "signature": "(evt: MouseEvent): any" }
+        {
+          "name": "close",
+          "origin": "发布类型",
+          "required": false,
+          "deprecated": false,
+          "signature": "(evt: MouseEvent): any"
+        }
       ]
     }
   ],
   "suggestions": {
     "TsAlert/TdAlert": {
-      "props": { "activeText": "actionLabel", "type": "tone", "showIcon": "leadingIcon" },
-      "slots": { "active": "action" },
-      "events": { "on-to-link": "action" },
-      "sameNames": { "slots": ["default"], "events": ["close"] }
+      "props": {
+        "title": {
+          "name": "title",
+          "reason": "两边都有同名接口。",
+          "values": []
+        },
+        "description": {
+          "name": "description",
+          "reason": "两边都有同名接口。",
+          "values": []
+        },
+        "closable": {
+          "name": "closable",
+          "reason": "两边都有同名接口。",
+          "values": []
+        },
+        "activeText": "actionLabel",
+        "type": "tone",
+        "showIcon": "leadingIcon"
+      },
+      "slots": {
+        "title": {
+          "name": "title",
+          "reason": "两边都有同名接口。插槽作用域未确认，使用作用域的实例需人工核对。"
+        },
+        "default": {
+          "name": "default",
+          "reason": "两边都有同名接口。插槽作用域签名兼容。"
+        },
+        "active": "action"
+      },
+      "events": {
+        "close": {
+          "name": "close",
+          "reason": "两边都有同名接口。事件载荷兼容。"
+        },
+        "on-to-link": "action"
+      },
+      "sameNames": {
+        "slots": [
+          "default"
+        ],
+        "events": [
+          "close"
+        ]
+      }
     }
   },
   "examples": [
@@ -208,22 +909,39 @@
       "label": "连接异常",
       "source": "TsAlert",
       "target": "TdAlert",
-      "props": { "title": "连接已中断", "type": "error", "activeText": "重新连接", "closable": false },
-      "events": { "on-to-link": "reconnect" }
+      "props": {
+        "title": "连接已中断",
+        "type": "error",
+        "activeText": "重新连接",
+        "closable": false
+      },
+      "events": {
+        "on-to-link": "reconnect"
+      }
     },
     {
       "label": "普通提示",
       "source": "TsAlert",
       "target": "TdAlert",
-      "props": { "title": "设置已保存", "type": "success" },
-      "slots": { "default": "更新将在几分钟内生效。" }
+      "props": {
+        "title": "设置已保存",
+        "type": "success"
+      },
+      "slots": {
+        "default": "更新将在几分钟内生效。"
+      }
     },
     {
       "label": "自定义操作插槽",
       "source": "TsAlert",
       "target": "TdAlert",
-      "props": { "title": "有新的更新", "type": "info" },
-      "slots": { "active": "查看详情" }
+      "props": {
+        "title": "有新的更新",
+        "type": "info"
+      },
+      "slots": {
+        "active": "查看详情"
+      }
     }
   ]
 }
