@@ -210,7 +210,16 @@ const newRow = (kind, initial = {}) => ({
 })
 
 /** 原值和目标值都先保留编辑文本，校验时解析数据类型。 */
-const newValue = () => ({ key: ++nextKey, from: '', to: '' })
+const newValue = (from = '', to = '') => ({ key: ++nextKey, from, to })
+
+/** 返回可穷举的值，并使用与规则草稿一致的 JSON 文本。 */
+const literalOptions = (prop) => {
+  if (!prop) return []
+  const { values, kinds } = prop
+  if (values.length) return [...new Set(values.map((value) => JSON.stringify(value)))]
+  if (!kinds.every((kind) => kind === 'boolean' || kind === 'null')) return []
+  return [...(kinds.includes('boolean') ? ['false', 'true'] : []), ...(kinds.includes('null') ? ['null'] : [])]
+}
 
 /**
  * 打开一份已读入的规则，或按当前组件对初始化新草稿。
@@ -233,12 +242,18 @@ const beginDraft = ({ draft, file, legacy, demo = false } = {}) => {
   if (draft) {
     for (const kind of Object.keys(sections)) {
       /** 读到磁盘或旧草稿中的规则时重建控件标识。 */
-      state.draft[kind] = (draft[kind] ?? []).map(({ key, entries, ...row }) =>
-        newRow(kind, {
-          ...row,
-          entries: Array.isArray(entries) ? entries.filter(Boolean).map(({ from, to }) => ({ ...newValue(), from, to })) : [],
-        }),
-      )
+      state.draft[kind] = (draft[kind] ?? []).map(({ key, entries, ...row }) => {
+        const prop = kind === 'props' && row.mode === 'map' ? source?.props.find(({ name }) => name === row.from) : null
+        const listed = literalOptions(prop)
+        let values = Array.isArray(entries) ? entries.filter(Boolean) : []
+        if (listed.length) {
+          /** 固定选项已覆盖旧草稿中尚未设置目标的空行。 */
+          values = values
+            .map(({ from, to }) => ({ from: typeof from === 'string' ? from.trim() : from, to }))
+            .filter(({ from, to }) => to || (from && !listed.includes(from)))
+        }
+        return newRow(kind, { ...row, entries: values.map(({ from, to }) => newValue(from, to)) })
+      })
     }
   } else if (demo && source?.name === 'TsAlert' && target?.name === 'TdAlert') {
     state.draft.props = [newRow('props', { from: 'activeText', to: 'actionLabel' })]
@@ -478,31 +493,25 @@ const availableMembers = (kind, row, side, component) => {
  * @param prop 值所属属性。
  * @param current 正在填写的值。
  * @param change 值修改回调。
- * @param used 同一条件列表已使用的旧值。
+ * @param options 可选的空值提示及已使用的旧值。
  * @returns 值控件。
  */
-const literalControl = (id, prop, current, change, used = new Set()) => {
-  /** 枚举和布尔属性可直接选值。 */
-  const values = prop?.values.length
-    ? prop.values
-    : prop?.kinds.join() === 'boolean'
-      ? [false, true]
-      : prop?.kinds.join() === 'null'
-        ? [null]
-        : []
+const literalControl = (id, prop, current, change, { used, placeholder } = {}) => {
+  const values = literalOptions(prop)
   if (values.length) {
     /** 当前已选择的旧值保留在列表里。 */
-    const items = values.map((value) => JSON.stringify(value)).filter((value) => !used.has(value) || value === current)
+    const selected = typeof current === 'string' ? current.trim() : current
+    const items = values.filter((value) => !used?.has(value) || value === selected)
     return choice(
       id,
       items.map((value) => [value, value]),
-      current,
+      selected,
       (value) => {
         change(value)
         renderRules()
         byId(id)?.focus({ preventScroll: true })
       },
-      '请选择值',
+      placeholder ?? '请选择值',
     )
   }
   /** 字符串属性允许直接填文案，其它输入可使用 JSON 标量。 */
@@ -514,7 +523,7 @@ const literalControl = (id, prop, current, change, used = new Set()) => {
     autocomplete: 'off',
     value: current,
     disabled: !prop,
-    placeholder: textOnly ? '留空文本可填 ""' : '例如 "值" 或 123',
+    placeholder: !prop && placeholder ? placeholder : textOnly ? '留空文本可填 ""' : '例如 "值" 或 123',
     oninput: (event) => change(event.target.value),
   })
 }
@@ -522,17 +531,46 @@ const literalControl = (id, prop, current, change, used = new Set()) => {
 const ruleArrow = () => element('span', { className: 'rule-arrow', 'aria-hidden': 'true', text: '→' })
 
 /** 绘制同一属性的值映射或省略条件。 */
-const renderValues = (row, from, to) => {
+const renderValues = (row, from, to, listedValues) => {
   const omit = row.mode === 'omit'
   const addId = `values-${row.key}-add`
-  const entries = row.entries.map((entry, index) => {
+  const entriesByValue = new Map()
+  const manualEntries = []
+  for (const entry of row.entries) {
+    if (listedValues.includes(entry.from) && !entriesByValue.has(entry.from)) entriesByValue.set(entry.from, entry)
+    else manualEntries.push(entry)
+  }
+  const listed = listedValues.map((sourceValue, index) => {
+    let entry = entriesByValue.get(sourceValue)
+    const id = `values-${row.key}-option-${index}`
+    const setTarget = (value) => {
+      if (value === '') {
+        updateText(row, 'entries', row.entries.filter((item) => item !== entry))
+        entry = undefined
+      } else if (entry) {
+        updateText(entry, 'to', value)
+      } else {
+        entry = newValue(sourceValue, value)
+        updateText(row, 'entries', [...row.entries, entry])
+      }
+    }
+    return element('div', { className: 'value-row', 'data-mode': 'map', 'data-listed': 'true' }, [
+      element('code', { className: 'value-source', text: sourceValue }),
+      ruleArrow(),
+      field(
+        `源值 ${sourceValue} 的目标值`,
+        literalControl(id, to, entry?.to ?? '', setTarget, { placeholder: to ? '未配置' : '先选择目标属性' }),
+      ),
+    ])
+  })
+  const entries = manualEntries.map((entry, index) => {
     /** 已选择的旧值不再出现在其它条件中。 */
     const used = new Set(row.entries.filter((item) => item !== entry).map((item) => item.from))
     const id = `value-${entry.key}`
     return element('div', { className: 'value-row', 'data-mode': row.mode }, [
       field(
         '源值',
-        literalControl(`${id}-from`, from, entry.from, (value) => updateText(entry, 'from', value), used),
+        literalControl(`${id}-from`, from, entry.from, (value) => updateText(entry, 'from', value), { used }),
       ),
       ...(omit
         ? []
@@ -546,23 +584,29 @@ const renderValues = (row, from, to) => {
       button(
         '移除',
         () => {
-          const next = row.entries[index + 1] ?? row.entries[index - 1]
-          updateRules(() => row.entries.splice(index, 1), next ? `value-${next.key}-from` : addId)
+          const next = manualEntries[index + 1] ?? manualEntries[index - 1]
+          const focusId = next ? `value-${next.key}-from` : listed.length ? `rule-${row.key}-mode` : addId
+          updateRules(() => (row.entries = row.entries.filter((item) => item !== entry)), focusId)
         },
         { 'aria-label': `移除条件 ${index + 1}` },
       ),
     ])
   })
   return element('div', { className: 'value-list' }, [
+    ...listed,
     ...entries,
-    button(
-      omit ? '添加省略值' : '添加值映射',
-      () => {
-        const entry = newValue()
-        updateRules(() => row.entries.push(entry), `value-${entry.key}-from`)
-      },
-      { id: addId },
-    ),
+    ...(!listed.length
+      ? [
+          button(
+            omit ? '添加省略值' : '添加值映射',
+            () => {
+              const entry = newValue()
+              updateRules(() => row.entries.push(entry), `value-${entry.key}-from`)
+            },
+            { id: addId },
+          ),
+        ]
+      : []),
   ])
 }
 
@@ -591,10 +635,6 @@ const renderMemberRule = (kind, row, source, target, hints) => {
   const targets = availableMembers(kind, row, 'target', target)
   /** 能够给出具体名称时，将推荐放到第一位，等待用户确认。 */
   const recommended = recommendedTarget(kind, row.from, targets, hints)
-  /** 展示解析器提供的值域或签名差异。 */
-  const advice = hints?.[kind]?.[row.from]
-  const reasonText =
-    advice?.name === recommended && typeof advice.reason === 'string' ? advice.reason.replace(/^两边都有同名接口。/, '') : ''
   /** 显示推荐顺序时保持其它选项顺序。 */
   const choices = [
     ...(recommended ? [[recommended, row.to === recommended ? recommended : `${recommended}（推荐）`]] : []),
@@ -609,6 +649,8 @@ const renderMemberRule = (kind, row, source, target, hints) => {
   /** 当前成员决定条件控件的可选值。 */
   const from = source[kind].find(({ name }) => name === row.from)
   const to = target[kind].find(({ name }) => name === row.to)
+  const sourceValues = kind === 'props' ? literalOptions(from) : []
+  const listedValues = row.mode === 'map' ? sourceValues : []
   const fields = [
     field(
       `源${kindLabel}`,
@@ -621,7 +663,9 @@ const renderMemberRule = (kind, row, source, target, hints) => {
             row.from = value
             row.to = ''
             row.confirmed = false
-            row.entries = row.entries.map((entry) => ({ ...entry, from: '' }))
+            const listValues = row.mode === 'map' && literalOptions(origins.find(({ name }) => name === value)).length
+            row.entries = listValues ? [] : row.entries.map((entry) => ({ ...entry, from: '' }))
+            if (row.mode === 'map' && !listValues && !row.entries.length) row.entries.push(newValue())
             if (hasDetails) state.open.set(detailsId, true)
           })
         },
@@ -640,7 +684,8 @@ const renderMemberRule = (kind, row, source, target, hints) => {
             row.mode = value
             row.confirmed = false
             if (!usesTarget(row)) row.to = ''
-            if (['map', 'omit'].includes(value) && !row.entries.length) row.entries = [newValue()]
+            if (value === 'map' && sourceValues.length) row.entries = row.entries.filter(({ to }) => to)
+            else if (['map', 'omit'].includes(value) && !row.entries.length) row.entries.push(newValue())
             if (Object.hasOwn(detailLabels, value)) state.open.set(detailsId, true)
           })
         },
@@ -658,7 +703,11 @@ const renderMemberRule = (kind, row, source, target, hints) => {
             (value) => {
               updateRules(() => {
                 row.to = value
-                for (const entry of row.entries) entry.to = ''
+                if (listedValues.length) {
+                  row.entries = []
+                } else {
+                  for (const entry of row.entries) entry.to = ''
+                }
                 if (hasDetails) state.open.set(detailsId, true)
               })
             },
@@ -696,22 +745,18 @@ const renderMemberRule = (kind, row, source, target, hints) => {
           element('span', { text: `确认弃用此${kindLabel}` }),
         ])
       : null
-  const conditions = kind === 'props' && ['map', 'omit'].includes(row.mode) ? renderValues(row, from, to) : null
+  const conditions = kind === 'props' && ['map', 'omit'].includes(row.mode) ? renderValues(row, from, to, listedValues) : null
   const details = hasDetails
     ? disclosure(
         detailsId,
         'rule-details',
         element('span', { text: detailLabels[row.mode] }),
         element('div', { className: 'rule-detail-body' }, [reason, conditions, confirmation].filter(Boolean)),
-        { count: conditions ? `${row.entries.length} 项` : undefined, open: false },
+        { count: conditions && !listedValues.length ? `${row.entries.length} 项` : undefined, open: false },
       )
     : null
-  const recommendation = hasTarget && recommended && (!row.to || row.to === recommended)
-    ? (row.to ? reasonText : `建议目标 ${recommended}。${reasonText}`)
-    : ''
   return element('li', { className: 'rule-entry', 'data-mode': row.mode }, [
     element('div', { className: 'rule-grid mapping-row' }, fields),
-    ...(recommendation ? [element('p', { className: 'recommendation', text: recommendation })] : []),
     ...(details ? [details] : []),
   ])
 }
