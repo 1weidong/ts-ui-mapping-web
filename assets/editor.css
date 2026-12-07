@@ -235,7 +235,8 @@ select {
 input::placeholder {
   color: var(--subtle);
 }
-select {
+select,
+.component-picker > input {
   appearance: none;
   padding-right: 28px;
   background-image: linear-gradient(45deg, transparent 50%, #586a87 50%), linear-gradient(135deg, #586a87 50%, transparent 50%);
@@ -664,6 +665,39 @@ button.file-entry:hover,
 .rule-to select {
   font-family: var(--code);
 }
+.component-picker {
+  position: relative;
+  min-width: 0;
+}
+.component-picker > input {
+  text-overflow: ellipsis;
+}
+.component-picker-menu {
+  position: absolute;
+  z-index: 1;
+  inset: calc(100% + 4px) 0 auto;
+  max-height: min(240px, 45vh);
+  overflow: auto;
+  padding: 3px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--paper);
+  box-shadow: 0 4px 12px rgb(23 50 94 / 12%);
+}
+.component-picker-option {
+  padding: 6px 8px;
+  border-radius: 4px;
+  font: 0.875rem var(--code);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.component-picker-option:hover,
+.component-picker-option[data-active] {
+  background: var(--accent-soft);
+}
+.component-picker-empty {
+  padding: 6px 8px;
+}
 .rule-mode select {
   color: var(--accent-hover);
   background-color: var(--accent-soft);
@@ -674,6 +708,11 @@ button.file-entry:hover,
   color: #58338c;
   background-color: #f4efff;
   border-color: #dbceef;
+}
+.rule-entry:is([data-mode='component'], [data-mode='replace']) .rule-mode select {
+  color: var(--success);
+  background-color: #eef7f2;
+  border-color: #c7e1d2;
 }
 .rule-entry[data-mode='omit'] .rule-mode select {
   color: #75501d;
@@ -701,6 +740,24 @@ button.file-entry:hover,
   background: #f8faff;
   color: var(--muted);
   font-size: 0.8125rem;
+}
+.rule-component-target {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 7px;
+  min-height: 38px;
+  min-width: 0;
+  padding-inline: 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--text);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.rule-component-target > span {
+  color: var(--muted);
+  font-size: 0.75rem;
 }
 .rules-empty {
   padding: 14px 10px;
@@ -741,6 +798,43 @@ button.file-entry:hover,
 .confirmation input {
   accent-color: var(--accent);
 }
+.component-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr));
+  gap: 6px;
+}
+.component-choice {
+  min-width: 0;
+  min-height: 34px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.component-choice input {
+  flex: none;
+  margin: 0;
+}
+.replacement-defaults {
+  display: grid;
+  gap: 8px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+}
+.replacement-defaults-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.replacement-default-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) max-content;
+  align-items: end;
+  gap: 8px;
+}
 .value-list {
   display: grid;
   gap: 8px;
@@ -759,7 +853,7 @@ button.file-entry:hover,
 .value-row[data-listed] {
   grid-template-columns: minmax(0, 1fr) 18px minmax(0, 1fr);
 }
-.value-row[data-mode='omit'] {
+.value-row:is([data-mode='omit'], [data-mode='component'], [data-mode='replace']) {
   grid-template-columns: minmax(0, 1fr) max-content;
 }
 .value-source {
@@ -773,7 +867,7 @@ button.file-entry:hover,
   font-size: 0.875rem;
   overflow-wrap: anywhere;
 }
-.value-row[data-mode='omit'] .button {
+.value-row:is([data-mode='omit'], [data-mode='component'], [data-mode='replace']) .button {
   margin-bottom: 3px;
 }
 .rules-footer {
@@ -884,6 +978,8 @@ pre {
     margin-bottom: 10px;
   }
   .mapping-row > .rule-no-target,
+  .mapping-row > .rule-component-target,
+  .mapping-row > .component-picker,
   .mapping-row > .rule-remove {
     align-self: end;
   }

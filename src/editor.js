@@ -1,11 +1,15 @@
 import { attributeName, normalizeCatalog, packages, referenceCandidates, sideLabels, versionLabel } from './catalog.js'
 import {
+  availableValueEntries,
+  literalOptions,
   memberKinds,
   recommendedTarget,
+  reservedSourceValues,
   restoreMappingGroup,
   ruleCoverage,
   sameNameSuggestions,
   serializeGroup,
+  sourceValueKey,
   supportsLiteral,
   usesTarget,
 } from './mapping.js'
@@ -57,11 +61,15 @@ const sections = { props: '属性映射', defaults: '目标属性补值', slots:
 const modes = {
   forward: '保留原值',
   map: '按值映射',
+  component: '整组替换条件',
+  replace: '映射到新组件',
   omit: '按值省略',
   rename: '映射名称',
   discard: '弃用',
 }
-const detailLabels = { map: '值映射', omit: '省略条件', discard: '弃用说明' }
+const isComponentCondition = (mode) => mode === 'component' || mode === 'replace'
+const valueModes = ['map', 'omit', 'component', 'replace']
+const detailLabels = { map: '值映射', component: '组件替换条件', replace: '组件替换条件', omit: '省略条件', discard: '弃用说明' }
 
 /**
  * 查找页面入口中的控件。
@@ -141,6 +149,96 @@ const choice = (id, items, value, change, placeholder) => {
   return control
 }
 
+/** 搜索文本只筛选候选项，确认选项后才写入草稿。 */
+const replacementComponentPicker = (id, components, current, change) => {
+  const list = element('div', { id: `${id}-options`, role: 'listbox', 'aria-label': '可选组件' })
+  const empty = element('p', { className: 'muted component-picker-empty', role: 'status', text: '暂无匹配组件', hidden: true })
+  const menu = element('div', { className: 'component-picker-menu', hidden: true }, [list, empty])
+  let matches = []
+  let active = -1
+
+  const close = () => {
+    menu.hidden = true
+    input.value = current
+    input.setAttribute('aria-expanded', 'false')
+    input.removeAttribute('aria-activedescendant')
+  }
+  const commit = (name) => {
+    close()
+    if (name !== current) change(name)
+  }
+  const activate = (index) => {
+    list.children[active]?.removeAttribute('data-active')
+    const option = list.children[index]
+    active = option ? index : -1
+    if (!option) {
+      input.removeAttribute('aria-activedescendant')
+      return
+    }
+    option.setAttribute('data-active', '')
+    input.setAttribute('aria-activedescendant', option.id)
+    option.scrollIntoView({ block: 'nearest' })
+  }
+  const show = (query = '') => {
+    const search = query.trim().toLowerCase()
+    matches = components.filter(({ name }) => name.toLowerCase().includes(search)).map(({ name }) => name)
+    if (!search && current) matches.unshift('')
+    list.replaceChildren(...matches.map((name, index) => element('div', {
+      id: `${id}-option-${index}`,
+      className: 'component-picker-option',
+      role: 'option',
+      'aria-selected': String(name === current),
+      text: name || '清除选择',
+      onmousedown: (event) => event.preventDefault(),
+      onclick: () => commit(name),
+    })))
+    empty.hidden = matches.length > 0
+    menu.hidden = false
+    menu.scrollTop = 0
+    input.setAttribute('aria-expanded', 'true')
+    activate(Math.max(0, matches.indexOf(current)))
+  }
+  const input = element('input', {
+    id,
+    type: 'text',
+    className: 'mono',
+    value: current,
+    placeholder: '搜索组件名',
+    autocomplete: 'off',
+    spellcheck: false,
+    role: 'combobox',
+    'aria-label': '目标组件',
+    'aria-autocomplete': 'list',
+    'aria-controls': list.id,
+    'aria-expanded': 'false',
+    onfocus: (event) => event.currentTarget.select(),
+    onclick: () => {
+      if (menu.hidden) {
+        input.select()
+        show()
+      }
+    },
+    oninput: (event) => show(event.currentTarget.value),
+    onblur: close,
+    onkeydown: (event) => {
+      if (event.isComposing) return
+      if (event.key === 'Escape' && !menu.hidden) {
+        event.preventDefault()
+        close()
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        if (menu.hidden) show()
+        else activate(Math.max(0, Math.min(matches.length - 1, active + (event.key === 'ArrowDown' ? 1 : -1))))
+      } else if (event.key === 'Enter') {
+        event.preventDefault()
+        if (menu.hidden) show()
+        else if (active >= 0) commit(matches[active])
+      }
+    },
+  })
+  return element('div', { className: 'rule-to component-picker' }, [input, menu])
+}
+
 /**
  * 绘制可以独立收起的区块。
  * @param key 折叠状态的标识。
@@ -212,15 +310,6 @@ const newRow = (kind, initial = {}) => ({
 /** 原值和目标值都先保留编辑文本，校验时解析数据类型。 */
 const newValue = (from = '', to = '') => ({ key: ++nextKey, from, to })
 
-/** 返回可穷举的值，并使用与规则草稿一致的 JSON 文本。 */
-const literalOptions = (prop) => {
-  if (!prop) return []
-  const { values, kinds } = prop
-  if (values.length) return [...new Set(values.map((value) => JSON.stringify(value)))]
-  if (!kinds.every((kind) => kind === 'boolean' || kind === 'null')) return []
-  return [...(kinds.includes('boolean') ? ['false', 'true'] : []), ...(kinds.includes('null') ? ['null'] : [])]
-}
-
 /**
  * 打开一份已读入的规则，或按当前组件对初始化新草稿。
  * @param options 文件来源、已恢复的规则或示例选择。
@@ -252,7 +341,8 @@ const beginDraft = ({ draft, file, legacy, demo = false } = {}) => {
             .map(({ from, to }) => ({ from: typeof from === 'string' ? from.trim() : from, to }))
             .filter(({ from, to }) => to || (from && !listed.includes(from)))
         }
-        return newRow(kind, { ...row, entries: values.map(({ from, to }) => newValue(from, to)) })
+        const defaults = row.mode === 'replace' ? (row.defaults ?? []).map(({ prop, value }) => newRow('defaults', { prop, value })) : null
+        return newRow(kind, { ...row, entries: values.map(({ from, to }) => newValue(from, to)), ...(defaults ? { defaults } : {}) })
       })
     }
   } else if (demo && source?.name === 'TsAlert' && target?.name === 'TdAlert') {
@@ -480,9 +570,12 @@ const updateText = (row, key, value) => {
 const availableMembers = (kind, row, side, component) => {
   /** 当前规则已有的选择仍然保留。 */
   const key = side === 'source' ? 'from' : 'to'
+  if (side === 'source' && row.mode === 'replace') return component[kind]
   /** 弃用和省略不占用任何目标。 */
   const used = new Set(
-    state.draft[kind].filter((item) => item !== row && (side === 'source' || usesTarget(item))).map((item) => item[key]),
+    state.draft[kind]
+      .filter((item) => item !== row && (side === 'source' ? item.mode !== 'replace' : usesTarget(item)))
+      .map((item) => item[key]),
   )
   return component[kind].filter(({ name }) => !used.has(name))
 }
@@ -530,14 +623,39 @@ const literalControl = (id, prop, current, change, { used, placeholder } = {}) =
 
 const ruleArrow = () => element('span', { className: 'rule-arrow', 'aria-hidden': 'true', text: '→' })
 
-/** 绘制同一属性的值映射或省略条件。 */
-const renderValues = (row, from, to, listedValues) => {
-  const omit = row.mode === 'omit'
+/** 列出可用作组件替换条件的源值。 */
+const renderComponentChoices = (row, from, values, selected) => {
+  return element(
+    'div',
+    { className: 'component-choices', role: 'group', 'aria-label': '触发组件替换的源值' },
+    values.map((value, index) => {
+      const id = `condition-${row.key}-${index}`
+      return element('label', { className: 'confirmation component-choice' }, [
+        element('input', {
+          id,
+          type: 'checkbox',
+          checked: selected.has(value),
+          onchange: (event) => {
+            const entries = event.target.checked
+              ? [...row.entries, newValue(value)]
+              : row.entries.filter((entry) => sourceValueKey(entry.from, from) !== value)
+            updateRules(() => (row.entries = entries), id)
+          },
+        }),
+        element('code', { text: value }),
+      ])
+    }),
+  )
+}
+
+/** 绘制值映射和需要输入的源值条件。 */
+const renderValues = (row, from, to, listedValues, entries, reserved) => {
   const addId = `values-${row.key}-add`
   const entriesByValue = new Map()
   const manualEntries = []
-  for (const entry of row.entries) {
-    if (listedValues.includes(entry.from) && !entriesByValue.has(entry.from)) entriesByValue.set(entry.from, entry)
+  for (const entry of entries) {
+    const key = sourceValueKey(entry.from, from)
+    if (listedValues.includes(key) && !entriesByValue.has(key)) entriesByValue.set(key, entry)
     else manualEntries.push(entry)
   }
   const listed = listedValues.map((sourceValue, index) => {
@@ -563,24 +681,24 @@ const renderValues = (row, from, to, listedValues) => {
       ),
     ])
   })
-  const entries = manualEntries.map((entry, index) => {
+  const manual = manualEntries.map((entry, index) => {
     /** 已选择的旧值不再出现在其它条件中。 */
-    const used = new Set(row.entries.filter((item) => item !== entry).map((item) => item.from))
+    const used = new Set([...reserved, ...entries.filter((item) => item !== entry).map((item) => sourceValueKey(item.from, from))])
     const id = `value-${entry.key}`
     return element('div', { className: 'value-row', 'data-mode': row.mode }, [
       field(
         '源值',
         literalControl(`${id}-from`, from, entry.from, (value) => updateText(entry, 'from', value), { used }),
       ),
-      ...(omit
-        ? []
-        : [
+      ...(row.mode === 'map'
+        ? [
             ruleArrow(),
             field(
               '目标值',
               literalControl(`${id}-to`, to, entry.to, (value) => updateText(entry, 'to', value)),
             ),
-          ]),
+          ]
+        : []),
       button(
         '移除',
         () => {
@@ -594,11 +712,11 @@ const renderValues = (row, from, to, listedValues) => {
   })
   return element('div', { className: 'value-list' }, [
     ...listed,
-    ...entries,
+    ...manual,
     ...(!listed.length
       ? [
           button(
-            omit ? '添加省略值' : '添加值映射',
+            isComponentCondition(row.mode) ? '添加替换条件' : row.mode === 'omit' ? '添加省略值' : '添加值映射',
             () => {
               const entry = newValue()
               updateRules(() => row.entries.push(entry), `value-${entry.key}-from`)
@@ -625,11 +743,15 @@ const removeRule = (kind, row) => {
  * @param source 源组件。
  * @param target 目标组件。
  * @param hints 接口快照保存的核对结果。
+ * @param components 可选的目标组件。
+ * @param reservations 已用于替换组件的源值。
  * @returns 可编辑的映射关系和对应的值条件。
  */
-const renderMemberRule = (kind, row, source, target, hints) => {
+const renderMemberRule = (kind, row, source, target, hints, components, reservations) => {
   /** 属性支持值映射和省略，插槽及事件使用名称映射。 */
-  const allowedModes = kind === 'props' ? ['forward', 'map', 'omit', 'discard'] : ['rename', 'discard']
+  const allowedModes = kind === 'props'
+    ? ['forward', 'map', 'replace', 'omit', 'discard', ...(row.mode === 'component' ? ['component'] : [])]
+    : ['rename', 'discard']
   /** 候选中保留当前选择，并过滤已占用名称。 */
   const origins = availableMembers(kind, row, 'source', source)
   const targets = availableMembers(kind, row, 'target', target)
@@ -644,13 +766,20 @@ const renderMemberRule = (kind, row, source, target, hints) => {
   const kindLabel = memberKinds[kind]
   const id = `rule-${row.key}`
   const detailsId = `${id}-details`
+  const replacesComponent = isComponentCondition(row.mode)
   const hasTarget = usesTarget(row)
   const hasDetails = Object.hasOwn(detailLabels, row.mode)
   /** 当前成员决定条件控件的可选值。 */
   const from = source[kind].find(({ name }) => name === row.from)
   const to = target[kind].find(({ name }) => name === row.to)
+  const replacement = row.mode === 'replace' ? components.find(({ name }) => name === row.to) : null
   const sourceValues = kind === 'props' ? literalOptions(from) : []
-  const listedValues = row.mode === 'map' ? sourceValues : []
+  const reserved = new Set(row.mode === 'component' ? [] : reservations?.get(from?.attribute))
+  const selected = replacesComponent ? new Set(row.entries.map((entry) => sourceValueKey(entry.from, from))) : new Set()
+  if (row.mode === 'replace') for (const value of selected) reserved.delete(value)
+  const available = sourceValues.filter((value) => !reserved.has(value))
+  const listedValues = row.mode === 'map' ? available : []
+  const entries = availableValueEntries(row, from, reserved)
   const fields = [
     field(
       `源${kindLabel}`,
@@ -661,11 +790,11 @@ const renderMemberRule = (kind, row, source, target, hints) => {
         (value) => {
           updateRules(() => {
             row.from = value
-            row.to = ''
+            if (row.mode !== 'replace') row.to = ''
             row.confirmed = false
-            const listValues = row.mode === 'map' && literalOptions(origins.find(({ name }) => name === value)).length
-            row.entries = listValues ? [] : row.entries.map((entry) => ({ ...entry, from: '' }))
-            if (row.mode === 'map' && !listValues && !row.entries.length) row.entries.push(newValue())
+            const listValues = (row.mode === 'map' || replacesComponent) && literalOptions(origins.find(({ name }) => name === value)).length
+            row.entries = listValues || replacesComponent ? [] : row.entries.map((entry) => ({ ...entry, from: '' }))
+            if ((row.mode === 'map' || replacesComponent) && !listValues && !row.entries.length) row.entries.push(newValue())
             if (hasDetails) state.open.set(detailsId, true)
           })
         },
@@ -681,18 +810,27 @@ const renderMemberRule = (kind, row, source, target, hints) => {
         row.mode,
         (value) => {
           updateRules(() => {
+            const convertsOldCondition = row.mode === 'component' && value === 'replace'
+            if (row.mode === 'replace' && value !== 'replace') delete row.defaults
             row.mode = value
             row.confirmed = false
-            if (!usesTarget(row)) row.to = ''
+            if (!usesTarget(row) || replacesComponent) row.to = ''
+            if (!convertsOldCondition && (replacesComponent || isComponentCondition(value))) row.entries = []
+            if (replacesComponent && !isComponentCondition(value) && state.draft.props.some((item) => item !== row && item.mode !== 'replace' && item.from === row.from)) {
+              row.from = ''
+            }
             if (value === 'map' && sourceValues.length) row.entries = row.entries.filter(({ to }) => to)
-            else if (['map', 'omit'].includes(value) && !row.entries.length) row.entries.push(newValue())
+            else if (valueModes.includes(value) && !(isComponentCondition(value) && sourceValues.length) && !row.entries.length) {
+              row.entries.push(newValue())
+            }
+            if (isComponentCondition(value)) state.sample = 0
             if (Object.hasOwn(detailLabels, value)) state.open.set(detailsId, true)
           })
         },
       ),
       'rule-mode',
     ),
-    ...(hasTarget ? [ruleArrow()] : []),
+    ...(hasTarget || replacesComponent ? [ruleArrow()] : []),
     hasTarget
       ? field(
           `目标${kindLabel}`,
@@ -715,7 +853,19 @@ const renderMemberRule = (kind, row, source, target, hints) => {
           ),
           'rule-to',
         )
-      : element('span', { className: 'rule-to rule-no-target', text: `不生成目标${kindLabel}` }),
+      : row.mode === 'replace'
+        ? replacementComponentPicker(`${id}-to`, components, row.to, (value) => {
+            updateRules(() => {
+              row.to = value
+              state.open.set(detailsId, true)
+            }, `${id}-to`)
+          })
+        : replacesComponent
+        ? element('div', { className: 'rule-to rule-component-target' }, [
+            element('span', { text: '目标组件' }),
+            element('code', { text: target.name }),
+          ])
+        : element('span', { className: 'rule-to rule-no-target', text: `不生成目标${kindLabel}` }),
     button('移除', () => removeRule(kind, row), {
       className: 'button compact rule-remove',
       'aria-label': `移除${kindLabel}规则${row.from ? ` ${row.from}` : ''}`,
@@ -745,14 +895,24 @@ const renderMemberRule = (kind, row, source, target, hints) => {
           element('span', { text: `确认弃用此${kindLabel}` }),
         ])
       : null
-  const conditions = kind === 'props' && ['map', 'omit'].includes(row.mode) ? renderValues(row, from, to, listedValues) : null
+  let conditions = null
+  if (kind === 'props' && valueModes.includes(row.mode)) {
+    if (sourceValues.length && !available.length) {
+      conditions = element('p', { className: 'muted', text: '所有源值都已用于组件替换。' })
+    } else if (replacesComponent && sourceValues.length) {
+      conditions = renderComponentChoices(row, from, available, selected)
+    } else {
+      conditions = renderValues(row, from, to, listedValues, entries, reserved)
+    }
+  }
+  const defaults = replacement ? renderReplacementDefaults(row, replacement) : null
   const details = hasDetails
     ? disclosure(
         detailsId,
         'rule-details',
         element('span', { text: detailLabels[row.mode] }),
-        element('div', { className: 'rule-detail-body' }, [reason, conditions, confirmation].filter(Boolean)),
-        { count: conditions && !listedValues.length ? `${row.entries.length} 项` : undefined, open: false },
+        element('div', { className: 'rule-detail-body' }, [reason, conditions, defaults, confirmation].filter(Boolean)),
+        { count: conditions && !replacesComponent && (row.mode === 'omit' || !sourceValues.length) ? `${entries.length} 项` : undefined, open: false },
       )
     : null
   return element('li', { className: 'rule-entry', 'data-mode': row.mode }, [
@@ -761,39 +921,35 @@ const renderMemberRule = (kind, row, source, target, hints) => {
   ])
 }
 
-/**
- * 绘制一项条件补值。
- * @param row 正在编辑的补值。
- * @param target 目标组件。
- * @returns 同行显示目标属性和补充值的控件。
- */
-const renderDefault = (row, target) => {
-  /** 补值可以和正常映射共用一个目标，彼此充当缺省与显式值。 */
-  const used = new Set(state.draft.defaults.filter((item) => item !== row).map(({ prop }) => prop))
-  /** 目标属性须有可配置的字面量类型。 */
+/** 使用同一套控件编辑常规补值和替换组件的补值。 */
+const defaultFields = (row, target, defaults) => {
+  const used = new Set(defaults.filter((item) => item !== row).map(({ prop }) => prop))
   const candidates = target.props.filter((prop) => supportsLiteral(prop) && !used.has(prop.name))
-  /** 根据目标成员的真实接口生成值输入。 */
   const prop = candidates.find(({ name }) => name === row.prop)
   const id = `rule-${row.key}`
+  return [
+    field(
+      '补值目标属性',
+      choice(
+        `${id}-prop`,
+        candidates.map(({ name }) => [name, name]),
+        row.prop,
+        (value) => updateRules(() => {
+          row.prop = value
+          row.value = ''
+        }),
+        '选择目标属性',
+      ),
+      'rule-to',
+    ),
+    field('补充值', literalControl(`${id}-value`, prop, row.value, (value) => updateText(row, 'value', value)), 'rule-value'),
+  ]
+}
+
+const renderDefault = (row, target) => {
   return element('li', { className: 'rule-entry' }, [
     element('div', { className: 'rule-grid mapping-row' }, [
-      field(
-        '补值目标属性',
-        choice(
-          `${id}-prop`,
-          candidates.map(({ name }) => [name, name]),
-          row.prop,
-          (value) => {
-            updateRules(() => {
-              row.prop = value
-              row.value = ''
-            })
-          },
-          '选择目标属性',
-        ),
-        'rule-to',
-      ),
-      field('补充值', literalControl(`${id}-value`, prop, row.value, (value) => updateText(row, 'value', value)), 'rule-value'),
+      ...defaultFields(row, target, state.draft.defaults),
       button('移除', () => removeRule('defaults', row), {
         className: 'button compact rule-remove',
         'aria-label': `移除补值${row.prop ? ` ${row.prop}` : ''}`,
@@ -802,14 +958,37 @@ const renderDefault = (row, target) => {
   ])
 }
 
+/** 为当前替换目标编辑只在命中时使用的属性补值。 */
+const renderReplacementDefaults = (rule, target) => {
+  const defaults = rule.defaults ?? []
+  const addId = `rule-${rule.key}-add-default`
+  const available = target.props.some((prop) => supportsLiteral(prop) && !defaults.some((row) => row.prop === prop.name))
+  return element('div', { className: 'replacement-defaults', role: 'group', 'aria-label': '新组件属性' }, [
+    element('div', { className: 'replacement-defaults-heading' }, [
+      element('h3', { text: '新组件属性' }),
+      button('添加属性', () => {
+        const row = newRow('defaults')
+        updateRules(() => (rule.defaults = [...defaults, row]), `rule-${row.key}-prop`)
+      }, { id: addId, disabled: !available }),
+    ]),
+    ...defaults.map((row, index) => element('div', { className: 'replacement-default-row' }, [
+      ...defaultFields(row, target, defaults),
+      button('移除', () => {
+        const next = defaults[index + 1] ?? defaults[index - 1]
+        updateRules(() => (rule.defaults = defaults.filter((item) => item !== row)), next ? `rule-${next.key}-prop` : addId)
+      }, { 'aria-label': `移除新组件属性${row.prop ? ` ${row.prop}` : ''}` }),
+    ])),
+  ])
+}
+
 /** 刷新各规则类别的配置进度，保留正在填写的输入框。 */
 const renderSectionCoverage = () => {
   /** 计数和实际启用的组件对一致。 */
-  const { source, target } = context()
+  const { source, target, catalog } = context()
   if (!source || !target) return
   for (const kind of Object.keys(sections)) {
     /** 只统计完成值校验的规则。 */
-    const { configured, total } = ruleCoverage(kind, state.draft[kind], source, target)
+    const { configured, total } = ruleCoverage(kind, state.draft[kind], source, target, catalog)
     byId(`${kind}-count`).textContent = `已配置 ${configured} / ${total} 项`
   }
 }
@@ -830,9 +1009,12 @@ const renderRules = () => {
   /** 同名候选和可新增的接口取决于当前草稿。 */
   const hints = catalog.suggestions[`${source.name}/${target.name}`]
   const suggestions = isDefault ? [] : sameNameSuggestions(kind, rows, source, target, hints)
+  const canAddMember = !isDefault && source[kind].some(({ name }) => !rows.some(({ from, mode }) => from === name && mode !== 'replace'))
   const available = isDefault
     ? target.props.some((prop) => supportsLiteral(prop) && !rows.some((row) => row.prop === prop.name))
-    : source[kind].some(({ name }) => !rows.some(({ from }) => from === name))
+    : canAddMember || (kind === 'props' && source.props.length > 0)
+  const components = kind === 'props' ? catalog.components.filter(({ side }) => side === 'target') : []
+  const reservations = kind === 'props' ? reservedSourceValues(rows, source) : null
   const categories = Object.entries(sections).map(([category, label]) => {
     const id = `rule-category-${category}`
     return element(
@@ -873,8 +1055,11 @@ const renderRules = () => {
         button(
           isDefault ? '添加补值' : `添加${kindLabel}规则`,
           () => {
-            const row = newRow(kind)
-            updateRules(() => rows.unshift(row), `rule-${row.key}-${isDefault ? 'prop' : 'from'}`)
+            const row = newRow(kind, kind === 'props' && !canAddMember ? { mode: 'replace' } : {})
+            updateRules(() => {
+              rows.unshift(row)
+              if (row.mode === 'replace') state.open.set(`rule-${row.key}-details`, true)
+            }, `rule-${row.key}-${isDefault ? 'prop' : 'from'}`)
           },
           { id: 'add-rule', className: 'button compact primary', disabled: !available },
         ),
@@ -900,7 +1085,9 @@ const renderRules = () => {
           ? element(
               'ul',
               { className: 'rule-rows', role: 'list' },
-              rows.map((row) => (isDefault ? renderDefault(row, target) : renderMemberRule(kind, row, source, target, hints))),
+              rows.map((row) => isDefault
+                ? renderDefault(row, target)
+                : renderMemberRule(kind, row, source, target, hints, components, reservations)),
             )
           : element('p', { className: 'muted rules-empty', text: empty }),
       ]),
@@ -934,6 +1121,21 @@ const renderOutput = () => {
 
   /** 指定组件对的示例可在同一目录中独立切换。 */
   const examples = (catalog?.examples ?? []).filter((sample) => sample.source === source?.name && sample.target === target?.name)
+  const replacementConditions = state.output?.props.filter(({ mode }) => mode === 'component') ?? []
+  if (replacementConditions.length) {
+    examples.unshift({
+      label: '命中组件替换条件',
+      props: Object.fromEntries(replacementConditions.map(({ from, values }) => [from, values[0]])),
+    })
+  }
+  const replacements = state.output?.props.filter(({ mode }) => mode === 'replace') ?? []
+  if (replacements.length) {
+    if (!examples.length) examples.push({ label: '未传入条件属性' })
+    examples.unshift(...replacements.flatMap(({ from, values, target }) => values.map((value) => ({
+      label: `${from}=${JSON.stringify(value)} → ${target}`,
+      props: { [from]: value },
+    }))))
+  }
   /** 恢复浏览时，当前目录可能已经更新了示例。 */
   if (state.sample < 0 || state.sample >= examples.length) state.sample = 0
   const sample = byId('preview-example')
@@ -946,7 +1148,7 @@ const renderOutput = () => {
   sample.disabled = examples.length < 2
 
   /** 草稿有错误时保留提示，待补齐字段后显示结果。 */
-  const preview = state.output ? previewExample(state.output, source, target, examples[state.sample]) : null
+  const preview = state.output ? previewExample(state.output, source, target, examples[state.sample], catalog) : null
   byId('before-code').textContent = preview?.before ?? '等待配置映射规则'
   byId('after-code').textContent = preview?.after ?? '通过校验后显示示例'
   byId('json-preview').textContent = state.output ? JSON.stringify(state.output, null, 2) : '通过校验后显示映射 JSON'

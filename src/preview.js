@@ -55,9 +55,10 @@ const snippet = (component, props, slots, events) => {
  * @param source 源组件。
  * @param target 目标组件。
  * @param example 当前选择的样例。
+ * @param catalog 可用的组件接口目录。
  * @returns 两侧代码与未匹配项。
  */
-export const previewExample = (group, source, target, example) => {
+export const previewExample = (group, source, target, example, catalog) => {
   /** 快照缺少自带示例时，使用源组件的常见文本属性。 */
   const sample = example ?? {
     props: Object.fromEntries(
@@ -70,6 +71,33 @@ export const previewExample = (group, source, target, example) => {
   const oldProps = sampleEntries(sample.props, source.props, scalarKind)
   const oldSlots = sampleEntries(sample.slots, source.slots, (value) => typeof value === 'string')
   const oldEvents = sampleEntries(sample.events, source.events, (value) => typeof value === 'string')
+  const before = snippet(source, oldProps, oldSlots, oldEvents)
+  const conditionValue = (name) => {
+    if (oldProps.has(name)) return { value: oldProps.get(name) }
+    const defaultValue = source.props.find(({ name: prop }) => prop === name)?.defaultValue
+    if (defaultValue?.state === 'known') return { value: defaultValue.value }
+    return { unknown: defaultValue?.state !== 'absent' }
+  }
+  const conditions = group.props.filter(({ mode }) => mode === 'component')
+  for (const { from, values } of conditions) {
+    const { value } = conditionValue(from)
+    if (!values.includes(value)) {
+      return { before, after: before, issues: [`${from} 的示例值未命中 ${target.name} 的替换条件。`] }
+    }
+  }
+  const replacements = []
+  for (const row of group.props.filter(({ mode }) => mode === 'replace')) {
+    const { value, unknown } = conditionValue(row.from)
+    if (unknown) return { before, after: before, issues: [`无法确认 ${row.from} 的示例值，需核对目标组件。`] }
+    if (row.values.includes(value)) replacements.push(row)
+  }
+  if (replacements.length > 1) return { before, after: before, issues: ['示例同时命中多条组件替换规则。'] }
+  const replacement = replacements[0]
+  const output = replacement
+    ? catalog?.components.find(({ name, side }) => side === 'target' && name === replacement.target)
+    : target
+  if (!output) return { before, after: before, issues: [`目录中缺少目标组件 ${replacement.target}。`] }
+  const replacedAttribute = replacement && source.props.find(({ name }) => name === replacement.from)?.attribute
   /** 每个类别独立收集应用规则后的属性或成员。 */
   const issues = []
   const newProps = new Map()
@@ -77,13 +105,14 @@ export const previewExample = (group, source, target, example) => {
   const newEvents = new Map()
 
   for (const [name, value] of oldProps) {
+    if (replacedAttribute && source.props.find((prop) => prop.name === name)?.attribute === replacedAttribute) continue
     /** 示例传入的属性需要有明确规则。 */
-    const row = group.props.find(({ from }) => from === name)
+    const row = group.props.find(({ from, mode }) => from === name && mode !== 'replace')
     if (!row) {
       issues.push(`${name} 尚无属性规则`)
       continue
     }
-    if (row.mode === 'discard') continue
+    if (row.mode === 'discard' || row.mode === 'component') continue
     if (row.mode === 'omit') {
       if (!row.values.some((item) => Object.is(item, value))) issues.push(`${name} 的示例值不满足省略条件`)
       continue
@@ -91,13 +120,18 @@ export const previewExample = (group, source, target, example) => {
     /** 值映射只转换已配置的示例字面量。 */
     const next = row.mode === 'map' ? row.values.find(({ from }) => Object.is(from, value))?.to : value
     /** 类型未知的透传需要在实际项目进一步验证。 */
-    const prop = target.props.find(({ name }) => name === row.to)
+    const prop = output.props.find(({ name }) => name === row.to)
     if (next === undefined) issues.push(`${name} 缺少示例值 ${JSON.stringify(value)} 的映射`)
+    else if (!prop) issues.push(`${output.name} 缺少目标属性 ${row.to}`)
     else if (!acceptsValue(prop, next)) issues.push(`${row.to} 需要核对示例值 ${JSON.stringify(next)}`)
     else newProps.set(row.to, next)
   }
-  for (const { prop, value } of group.defaults) {
-    if (!newProps.has(prop)) newProps.set(prop, value)
+  const occupied = new Set(output.props.filter(({ name }) => newProps.has(name)).map(({ attribute }) => attribute))
+  for (const { prop, value } of [...(replacement?.defaults ?? []), ...group.defaults]) {
+    const member = output.props.find(({ name }) => name === prop)
+    if (!member || occupied.has(member.attribute) || !acceptsValue(member, value)) continue
+    occupied.add(member.attribute)
+    newProps.set(prop, value)
   }
 
   for (const [kind, origin, mapped] of [
@@ -108,15 +142,15 @@ export const previewExample = (group, source, target, example) => {
       /** 弃用过的示例成员不生成对应的目标接口。 */
       const row = group[kind].find(({ from }) => from === name)
       if (row?.mode === 'discard') continue
-      if (row) mapped.set(row.to, content)
-      else if (kind === 'slots' && name === 'default' && target.slots.some(({ name }) => name === 'default'))
+      if (row && output[kind].some(({ name }) => name === row.to)) mapped.set(row.to, content)
+      else if (kind === 'slots' && name === 'default' && output.slots.some(({ name }) => name === 'default'))
         mapped.set(name, content)
       else issues.push(`${kind === 'slots' ? '插槽' : '事件'} ${name} 尚无映射规则`)
     }
   }
   return {
-    before: snippet(source, oldProps, oldSlots, oldEvents),
-    after: snippet(target, newProps, newSlots, newEvents),
+    before,
+    after: snippet(output, newProps, newSlots, newEvents),
     issues,
   }
 }

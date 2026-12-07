@@ -5,6 +5,9 @@ export const memberKinds = { props: '属性', slots: '插槽', events: '事件' 
 
 /** 网页保存使用与本地迁移器相同的映射组格式。 */
 const schemaVersion = 1
+const componentSchemaVersion = 2
+const replacementSchemaVersion = 3
+const replacementDefaultsSchemaVersion = 4
 
 /**
  * 检查映射组标识能否作为本地规则文件名。
@@ -32,6 +35,15 @@ export const acceptsValue = (prop, value) =>
  */
 export const supportsLiteral = (prop) =>
   Boolean(prop?.values.length || prop?.kinds.some((kind) => ['string', 'boolean', 'number', 'null'].includes(kind)))
+
+/** 返回属性所有可穷举的值，使用编辑控件所需的 JSON 文本。 */
+export const literalOptions = (prop) => {
+  if (!prop) return []
+  const { values, kinds } = prop
+  if (values.length) return [...new Set(values.map((value) => JSON.stringify(value)))]
+  if (!kinds.every((kind) => kind === 'boolean' || kind === 'null')) return []
+  return [...(kinds.includes('boolean') ? ['false', 'true'] : []), ...(kinds.includes('null') ? ['null'] : [])]
+}
 
 /**
  * 判断值类型能否从源属性原样流向目标属性。
@@ -82,6 +94,40 @@ const checkedValue = (raw, prop, description, allowUnresolved = false) => {
   return value
 }
 
+/** 以同一份校验规则将有效源值转为下拉项的键。 */
+export const sourceValueKey = (raw, prop) => {
+  try {
+    return JSON.stringify(checkedValue(raw, prop, prop.name, true))
+  } catch {
+    return undefined
+  }
+}
+
+/** 按模板属性名收集已用于替换组件的源值。 */
+export const reservedSourceValues = (rows, source) => {
+  const reserved = new Map()
+  const props = new Map(source.props.map((prop) => [prop.name, prop]))
+  for (const row of rows) {
+    if (row.mode !== 'replace') continue
+    const prop = props.get(row.from)
+    if (!prop) continue
+    const keys = reserved.get(prop.attribute) ?? new Set()
+    for (const { from } of row.entries ?? []) {
+      const key = sourceValueKey(from, prop)
+      if (key !== undefined) keys.add(key)
+    }
+    reserved.set(prop.attribute, keys)
+  }
+  return reserved
+}
+
+/** 替换命中的值暂时退出常规映射，取消替换时可恢复当前编辑内容。 */
+export const availableValueEntries = (row, prop, reserved) => {
+  const entries = row.entries ?? []
+  if (!reserved?.size || !['map', 'omit'].includes(row.mode)) return entries
+  return entries.filter(({ from }) => !reserved.has(sourceValueKey(from, prop)))
+}
+
 /**
  * 生成已明确确认的弃用规则。
  * @param row 编辑中的规则。
@@ -99,12 +145,15 @@ const discard = (row, description) => {
  * @param kind 接口类别。
  * @param source 源组件。
  * @param target 目标组件。
+ * @param catalog 可用的组件接口目录。
+ * @param reserved 已用于替换组件的源值。
  * @returns 可导出的接口映射。
  */
-const serializeMembers = (rows, kind, source, target) => {
+const serializeMembers = (rows, kind, source, target, catalog, reserved = kind === 'props' ? reservedSourceValues(rows, source) : null) => {
   /** 属性按最终模板属性名占用，插槽和事件按公开名称占用。 */
   const fromKeys = new Set()
   const toKeys = new Set()
+  const replacementValues = new Map()
 
   return rows.map((row, index) => {
     /** 用户可以定位需要补齐的规则。 */
@@ -114,16 +163,44 @@ const serializeMembers = (rows, kind, source, target) => {
     if (!from) throw new Error(`${description}需要选择源${memberKinds[kind]}。`)
     /** 属性别名可能对应同一个模板属性。 */
     const fromKey = from.attribute ?? from.name
-    if (fromKeys.has(fromKey)) throw new Error(`源${memberKinds[kind]} ${from.name} 已有映射。`)
-    fromKeys.add(fromKey)
+    const replaces = kind === 'props' && row.mode === 'replace'
+    const taken = reserved?.get(fromKey)
+    const entries = availableValueEntries(row, from, taken)
+    if (taken?.size && !entries.length && ['map', 'omit'].includes(row.mode)) {
+      const options = literalOptions(from)
+      if (row.entries?.length || (options.length && options.every((value) => taken.has(value)))) return null
+    }
+    if (!replaces) {
+      if (fromKeys.has(fromKey)) throw new Error(`源${memberKinds[kind]} ${from.name} 已有映射。`)
+      fromKeys.add(fromKey)
+    }
     if (row.mode === 'discard') return discard(row, `${description}（${from.name}）`)
 
-    if (kind === 'props' && row.mode === 'omit') {
-      if (!row.reason.trim() || !row.entries.length) throw new Error(`省略 ${from.name} 时需要填写原因和对应的旧值。`)
-      /** 每个被省略的值保持原本的 JSON 类型。 */
-      const values = row.entries.map((entry) => checkedValue(entry.from, from, `${from.name} 的省略条件`, true))
-      if (new Set(values).size !== values.length) throw new Error(`${from.name} 的省略条件包含重复值。`)
-      return { from: from.name, mode: 'omit', values, reason: row.reason.trim() }
+    if (kind === 'props' && ['omit', 'component', 'replace'].includes(row.mode)) {
+      const omit = row.mode === 'omit'
+      const condition = omit ? '省略条件' : '组件替换条件'
+      if (omit && (!row.reason.trim() || !entries.length)) {
+        throw new Error(`省略 ${from.name} 时需要填写原因和对应的旧值。`)
+      }
+      if (!entries.length) throw new Error(`请为 ${from.name} 选择触发组件替换的源值。`)
+      /** 条件值保留原本的 JSON 类型。 */
+      const values = entries.map((entry) => checkedValue(entry.from, from, `${from.name} 的${condition}`, true))
+      if (new Set(values).size !== values.length) throw new Error(`${from.name} 的${condition}包含重复值。`)
+      if (replaces) {
+        const replacement = catalog?.components.find(({ name, side }) => side === 'target' && name === row.to)
+        if (!replacement) {
+          throw new Error(`请为 ${from.name} 的替换条件选择目标组件。`)
+        }
+        const used = replacementValues.get(fromKey) ?? new Set()
+        for (const value of values) {
+          if (used.has(value)) throw new Error(`${from.name} 的源值 ${JSON.stringify(value)} 已配置组件替换。`)
+          used.add(value)
+        }
+        replacementValues.set(fromKey, used)
+        const defaults = serializeDefaults(row.defaults ?? [], replacement)
+        return { from: from.name, mode: 'replace', target: row.to, values, ...(defaults.length ? { defaults } : {}) }
+      }
+      return { from: from.name, mode: row.mode, values, ...(omit ? { reason: row.reason.trim() } : {}) }
     }
 
     /** 目标接口必须在当前目标组件的快照中。 */
@@ -137,10 +214,10 @@ const serializeMembers = (rows, kind, source, target) => {
     toKeys.add(toKey)
     if (kind !== 'props') return { from: from.name, to: to.name }
     if (row.mode === 'forward') return { from: from.name, to: to.name, mode: 'forward' }
-    if (!row.entries.length) throw new Error(`请添加 ${from.name} 的值映射。`)
+    if (!entries.length) throw new Error(`请添加 ${from.name} 的值映射。`)
 
     /** 同一个源值只能指向一个目标值。 */
-    const values = row.entries.map((entry) => ({
+    const values = entries.map((entry) => ({
       from: checkedValue(entry.from, from, `${from.name} 的源值`, true),
       to: checkedValue(entry.to, to, `${to.name} 的目标值`),
     }))
@@ -148,7 +225,7 @@ const serializeMembers = (rows, kind, source, target) => {
       throw new Error(`${from.name} 的值映射包含重复源值。`)
     }
     return { from: from.name, to: to.name, mode: 'map', values }
-  })
+  }).filter(Boolean)
 }
 
 /**
@@ -177,21 +254,23 @@ const serializeDefaults = (rows, target) => {
  * @param rows 该分类的草稿行。
  * @param source 源组件。
  * @param target 目标组件。
+ * @param catalog 可用的组件接口目录。
  * @returns 已配置和总数。
  */
-export const ruleCoverage = (kind, rows, source, target) => {
+export const ruleCoverage = (kind, rows, source, target, catalog) => {
   /** 补值的范围与下拉框一致，其余分类以源接口为准。 */
   const isDefault = kind === 'defaults'
   const members = isDefault ? target.props.filter(supportsLiteral) : source[kind]
   /** 同一个模板接口只计算一次。 */
   const keys = new Map(members.map((member) => [member.name, member.attribute ?? member.name]))
   const configured = new Set()
+  const reserved = kind === 'props' ? reservedSourceValues(rows, source) : null
 
   for (const row of rows) {
     try {
       /** 复用导出校验，单条未完成规则不会影响其它规则的计数。 */
-      const [rule] = isDefault ? serializeDefaults([row], target) : serializeMembers([row], kind, source, target)
-      configured.add(keys.get(isDefault ? rule.prop : rule.from))
+      const [rule] = isDefault ? serializeDefaults([row], target) : serializeMembers([row], kind, source, target, catalog, reserved)
+      if (rule) configured.add(keys.get(isDefault ? rule.prop : rule.from))
     } catch {
       continue
     }
@@ -220,16 +299,27 @@ export const serializeGroup = (draft, catalog, source, target) => {
 
   /** 补值与接口映射使用各自的校验。 */
   const defaults = serializeDefaults(draft.defaults, target)
+  const props = serializeMembers(draft.props, 'props', source, target, catalog)
+  const hasReplacementDefaults = props.some((row) => row.mode === 'replace' && row.defaults?.length)
+  const hasReplacements = props.some(({ mode }) => mode === 'replace')
+  const hasGroupCondition = props.some(({ mode }) => mode === 'component')
+  if (hasReplacements && hasGroupCondition) throw new Error('请将旧的整组替换条件改为可选择目标组件的规则。')
 
   return {
-    schemaVersion,
+    schemaVersion: hasReplacementDefaults
+      ? replacementDefaultsSchemaVersion
+      : hasReplacements
+        ? replacementSchemaVersion
+        : hasGroupCondition
+          ? componentSchemaVersion
+          : schemaVersion,
     id,
     label,
     source: source.name,
     target: target.name,
     ...(draft.reference ? { reference: draft.reference } : {}),
     versions: { ...catalog.versions },
-    props: serializeMembers(draft.props, 'props', source, target),
+    props,
     defaults,
     slots: serializeMembers(draft.slots, 'slots', source, target),
     events: serializeMembers(draft.events, 'events', source, target),
@@ -246,13 +336,23 @@ const editorValue = (value) => {
   return JSON.stringify(value)
 }
 
+const restoreDefaults = (rows) => {
+  if (!Array.isArray(rows)) throw new Error('补值需要提供有效的列表。')
+  return rows.map((row) => {
+    if (typeof row?.prop !== 'string' || !row.prop.trim()) throw new Error('补值需要指定目标属性。')
+    return { prop: row.prop, value: editorValue(row.value) }
+  })
+}
+
 /**
  * 校验规则文件的结构，并还原编辑字段。
  * @param group 本地 JSON 中的规则组。
  * @returns 可用于编辑的草稿。
  */
 export const mappingDraft = (group) => {
-  if (group?.schemaVersion !== schemaVersion) throw new Error('规则组格式版本不受支持。')
+  if (![schemaVersion, componentSchemaVersion, replacementSchemaVersion, replacementDefaultsSchemaVersion].includes(group?.schemaVersion)) {
+    throw new Error('规则组格式版本不受支持。')
+  }
   if (!isMappingId(group.id) || typeof group.label !== 'string' || !group.label.trim()) {
     throw new Error('映射组需要有效的标识和名称。')
   }
@@ -303,22 +403,37 @@ export const mappingDraft = (group) => {
     label: group.label,
     reference: group.reference ?? '',
     props: rows('props').map((row) => {
-      if (!['forward', 'map', 'omit', 'discard'].includes(row.mode)) throw new Error(`属性 ${row.from ?? ''} 的处理方式无效。`)
+      if (!['forward', 'map', 'omit', 'discard', 'component', 'replace'].includes(row.mode)) {
+        throw new Error(`属性 ${row.from ?? ''} 的处理方式无效。`)
+      }
+      if (row.mode === 'component' && group.schemaVersion !== componentSchemaVersion) {
+        throw new Error('组件替换条件需要使用规则组格式版本 2。')
+      }
+      if (row.mode === 'replace') {
+        if (![replacementSchemaVersion, replacementDefaultsSchemaVersion].includes(group.schemaVersion) ||
+          typeof row.target !== 'string' || !row.target.trim()) {
+          throw new Error('可选择目标组件的替换规则需要目标组件和规则组格式版本 3 或 4。')
+        }
+        if (Object.hasOwn(row, 'defaults') && group.schemaVersion !== replacementDefaultsSchemaVersion) {
+          throw new Error('替换组件的补值需要规则组格式版本 4。')
+        }
+      }
       /** 编辑器中的值条件保留旧值与新值各自的类型。 */
       const values = Array.isArray(row.values) ? row.values : []
-      if (['map', 'omit'].includes(row.mode) && !values.length) throw new Error(`规则 ${row.from} 需要填写值条件。`)
+      if (['map', 'omit', 'component', 'replace'].includes(row.mode) && !values.length) throw new Error(`规则 ${row.from} 需要填写值条件。`)
       const entries =
         row.mode === 'map'
           ? values.map((pair) => ({ from: editorValue(pair?.from), to: editorValue(pair?.to) }))
-          : row.mode === 'omit'
+          : ['omit', 'component', 'replace'].includes(row.mode)
             ? values.map((value) => ({ from: editorValue(value), to: '' }))
             : []
-      return { ...restoreRow(row, row.mode), entries }
+      return {
+        ...restoreRow(row, row.mode),
+        ...(row.mode === 'replace' ? { to: row.target, defaults: Object.hasOwn(row, 'defaults') ? restoreDefaults(row.defaults) : [] } : {}),
+        entries,
+      }
     }),
-    defaults: rows('defaults').map((row) => {
-      if (typeof row.prop !== 'string' || !row.prop.trim()) throw new Error('补值需要指定目标属性。')
-      return { prop: row.prop, value: editorValue(row.value) }
-    }),
+    defaults: restoreDefaults(rows('defaults')),
     slots: rows('slots').map((row) => restoreRow(row, row.mode === 'discard' ? 'discard' : 'rename')),
     events: rows('events').map((row) => restoreRow(row, row.mode === 'discard' ? 'discard' : 'rename')),
   }
@@ -343,7 +458,7 @@ export const restoreMappingGroup = (group, catalog, source, target) => {
  * @param row 草稿规则。
  * @returns 这条规则是否需要目标接口。
  */
-export const usesTarget = (row) => row.mode !== 'discard' && row.mode !== 'omit'
+export const usesTarget = (row) => !['discard', 'omit', 'component', 'replace'].includes(row.mode)
 
 /**
  * 获取可采用的同名映射，过滤当前草稿中已占用的成员。
@@ -357,7 +472,7 @@ export const usesTarget = (row) => row.mode !== 'discard' && row.mode !== 'omit'
 export const sameNameSuggestions = (kind, rows, source, target, hints) => {
   if (!source || !target) return []
   /** 已采用的建议作为普通草稿规则计入占用。 */
-  const from = new Set(rows.map((row) => row.from))
+  const from = new Set(rows.filter(({ mode }) => mode !== 'replace').map((row) => row.from))
   const to = new Set(rows.filter(usesTarget).map((row) => row.to))
   return source[kind].flatMap((member) => {
     /** 复用迁移工具核对过的同名接口，或检查快照中两份一致的签名。 */
