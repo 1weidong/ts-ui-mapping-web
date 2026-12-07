@@ -6,6 +6,45 @@ import { parseArgs } from 'node:util'
 import { normalizeCatalog, referenceCandidates } from '../src/catalog.js'
 
 /**
+ * 将 TypeScript 打印的绝对导入路径转换为包名及包内路径。
+ * @param type 类型或签名文本。
+ * @param member 组件及成员名称，用于定位无法转换的引用。
+ * @returns 可跨安装目录使用的类型文本。
+ */
+const rewriteTypeImports = (type, member) =>
+  type.replace(/\bimport\(\s*(["'])([^"'\r\n]+)\1\s*\)/g, (expression, quote, specifier) => {
+    /** TypeScript 可在类型文本中使用不同系统的路径分隔符。 */
+    const path = specifier.replace(/\\+/g, '/')
+    if (!/^(?:\/|[a-z]:\/|file:\/\/)/i.test(path)) return expression
+
+    /** pnpm 等布局可能包含多层 node_modules，以最内层的包路径为准。 */
+    const marker = '/node_modules/'
+    const start = path.lastIndexOf(marker)
+    if (start < 0) throw new Error(member + ' 的类型引用缺少组件包内路径。')
+    return 'import(' + quote + path.slice(start + marker.length) + quote + ')'
+  })
+
+/**
+ * 处理发布版目录中的属性类型、插槽签名和事件签名。
+ * @param snapshot 已通过格式校验的组件快照。
+ */
+const preparePublicSnapshot = (snapshot) => {
+  /** 属性和具名接口使用不同字段保存类型声明。 */
+  const typeFields = [
+    ['props', 'type'],
+    ['slots', 'signature'],
+    ['events', 'signature'],
+  ]
+  for (const component of snapshot.components) {
+    for (const [kind, field] of typeFields) {
+      for (const member of component[kind]) {
+        member[field] = rewriteTypeImports(member[field], component.name + '.' + member.name)
+      }
+    }
+  }
+}
+
+/**
  * 在已安装组件库的开发环境中生成可交给设计师的接口快照。
  * @param args 命令行参数。
  */
@@ -21,6 +60,7 @@ const run = async (args) => {
       target: { type: 'string', multiple: true },
       reference: { type: 'string', multiple: true },
       'all-references': { type: 'boolean' },
+      public: { type: 'boolean' },
       replace: { type: 'boolean' },
       label: { type: 'string' },
       help: { type: 'boolean', short: 'h' },
@@ -30,6 +70,7 @@ const run = async (args) => {
     console.log('用法 npm run export:catalog -- --migrator 迁移工具目录 --project-root Vue项目目录 --output 接口文件.json')
     console.log('可选 --source TsAlert --target TdAlert --reference ElAlert --label 提示条，组件参数可重复。')
     console.log('--all-references 导出全部 Element Plus 组件，--replace 更新指定的快照。')
+    console.log('--public 使用组件包内路径生成发布版接口快照。')
     return
   }
   if (!values.migrator || !values['project-root'] || !values.output?.endsWith('.json')) {
@@ -91,6 +132,8 @@ const run = async (args) => {
     components,
     suggestions,
   })
+  if (values.public) preparePublicSnapshot(snapshot)
+
   /** 由调用者明确选择文件位置。 */
   const output = resolve(values.output)
   /** 更新同一快照时原子替换，页面随时都能读取完整数据。 */

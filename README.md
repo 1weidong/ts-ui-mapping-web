@@ -55,4 +55,15 @@ node scripts/export-catalog.mjs \
 
 将代码提交到独立仓库，在 **Settings → Pages** 选择 **Deploy from a branch**，来源选 **main** 和 **/(root)**。项目地址形如 `https://<账号>.github.io/ts-ui-mapping-web/`。网页资源和接口清单均使用相对路径。
 
-GitHub Free 的项目站点公开。`catalogs/index.json` 列出随站点发布的接口快照。要发布另一份获准公开的接口数据，将对应 JSON 放到 `catalogs/` 并更新清单。本机全量快照已加入 Git 忽略列表。设计师可以通过「加载组件接口」载入团队提供的接口。目录授权和文件读写在设计师使用的桌面浏览器中完成，站点可继续通过 GitHub Pages 静态部署。
+线上默认加载发布清单第一项 `catalogs/full.json`。该目录包括 TS UI、TD UI 和 Element Plus 的全量接口。示例目录可从「组件接口目录」切换。本机预览优先使用 `catalogs/installed.local.json`。
+
+组件库升级后，从项目根目录重新生成发布版，并把 `--migrator` 指向本机的迁移工具。
+
+```bash
+node scripts/export-catalog.mjs \
+  --migrator /path/to/ts-ui-migrator \
+  --project-root . --all-references --public --replace \
+  --label '全量组件' --output catalogs/full.json
+```
+
+`--public` 将类型签名里的绝对路径改为包名及包内路径。确认接口数据可以公开后，将更新后的快照提交到发布分支。GitHub Pages 的访客可以下载站点中的接口 JSON。
