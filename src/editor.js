@@ -40,13 +40,14 @@ const state = {
   selection: { source: '', target: '' },
   draft: null,
   kind: 'props',
+  ruleKind: 'props',
   sample: 0,
   dirty: false,
   open: new Map(),
   output: null,
 }
 
-/** 规则和条件都有独立的折叠及焦点标识。 */
+/** 规则和值条件都有稳定的焦点标识。 */
 let nextKey = 0
 
 /** 确定前端允许编辑的四种规则分类。 */
@@ -60,6 +61,7 @@ const modes = {
   rename: '映射名称',
   discard: '弃用',
 }
+const detailLabels = { map: '值映射', omit: '省略条件', discard: '弃用说明' }
 
 /**
  * 查找页面入口中的控件。
@@ -102,9 +104,11 @@ const button = (text, action, properties = {}) =>
  * 构建字段与关联的可访问标签。
  * @param label 字段名称。
  * @param control 输入控件。
+ * @param className 字段在规则行中的位置。
  * @returns 标签和控件。
  */
-const field = (label, control) => element('label', { className: 'field' }, [element('span', { text: label }), control])
+const field = (label, control, className = '') =>
+  element('label', { className: `field ${className}` }, [element('span', { text: label }), control])
 
 /**
  * 填充控件的候选项。
@@ -143,21 +147,24 @@ const choice = (id, items, value, change, placeholder) => {
  * @param className 区块样式。
  * @param title 标题内容。
  * @param body 区块正文。
- * @param count 可选的数量信息。
+ * @param options 数量信息及初始展开状态。
  * @returns 可折叠的区块。
  */
-const disclosure = (key, className, title, body, count) => {
+const disclosure = (key, className, title, body, { count, open = true } = {}) => {
   /** 使用原生 details，保留键盘操作和展开状态。 */
   const summary = element('summary', { className: 'row-heading' }, [
     title,
-    ...(count === undefined ? [] : [element('span', { id: `${key}-count`, className: 'count', text: count })]),
+    ...(count === undefined ? [] : [element('span', { className: 'count', text: count })]),
   ])
   return element(
     'details',
     {
       className,
-      open: state.open.get(key) ?? true,
-      ontoggle: (event) => state.open.set(key, event.currentTarget.open),
+      open: state.open.get(key) ?? open,
+      ontoggle: (event) => {
+        const details = event.currentTarget
+        if (details.isConnected) state.open.set(key, details.open)
+      },
     },
     [summary, body],
   )
@@ -241,6 +248,7 @@ const beginDraft = ({ draft, file, legacy, demo = false } = {}) => {
   state.dirty = Boolean(legacy)
   state.sample = 0
   state.kind = 'props'
+  state.ruleKind = 'props'
   state.open = new Map()
   byId('group-id').value = state.draft.id
   byId('group-label').value = state.draft.label
@@ -406,7 +414,7 @@ const renderInterfaces = () => {
           ]),
         ])
       : element('p', { className: 'muted', text: `快照中暂无${memberKinds[kind]}声明。` })
-    return disclosure(`interface-${component.side}`, 'interface-card', header, table, rows.length)
+    return disclosure(`interface-${component.side}`, 'interface-card', header, table, { count: rows.length })
   })
   if (catalog && !reference) {
     /** 标出可手动选择的对照目录，以及缺少对照接口的旧目录。 */
@@ -511,66 +519,59 @@ const literalControl = (id, prop, current, change, used = new Set()) => {
   })
 }
 
-/**
- * 绘制一个映射条件或旧值省略条件。
- * @param row 属性规则。
- * @param from 源属性。
- * @param to 目标属性。
- * @returns 可添加和独立折叠的条件列表。
- */
+const ruleArrow = () => element('span', { className: 'rule-arrow', 'aria-hidden': 'true', text: '→' })
+
+/** 绘制同一属性的值映射或省略条件。 */
 const renderValues = (row, from, to) => {
-  /** 省略条件只有源端字面量。 */
   const omit = row.mode === 'omit'
-  /** 单个条件可以有独立的展开状态。 */
+  const addId = `values-${row.key}-add`
   const entries = row.entries.map((entry, index) => {
     /** 已选择的旧值不再出现在其它条件中。 */
     const used = new Set(row.entries.filter((item) => item !== entry).map((item) => item.from))
-    /** 系统用稳定的标识保留输入焦点。 */
     const id = `value-${entry.key}`
-    const fields = [
+    return element('div', { className: 'value-row', 'data-mode': row.mode }, [
       field(
-        '旧值',
+        '源值',
         literalControl(`${id}-from`, from, entry.from, (value) => updateText(entry, 'from', value), used),
       ),
       ...(omit
         ? []
         : [
+            ruleArrow(),
             field(
-              '新值',
+              '目标值',
               literalControl(`${id}-to`, to, entry.to, (value) => updateText(entry, 'to', value)),
             ),
           ]),
-    ]
-    return disclosure(
-      id,
-      'value-item',
-      element('span', { text: `条件 ${index + 1}${entry.from ? ` · ${entry.from}` : ''}` }),
-      element('div', { className: 'rule-body' }, [
-        element('div', { className: 'rule-fields' }, fields),
-        element('div', { className: 'rule-footer' }, [
-          button('移除条件', () =>
-            updateRules(() => {
-              row.entries = row.entries.filter((item) => item !== entry)
-            }),
-          ),
-        ]),
-      ]),
-    )
+      button(
+        '移除',
+        () => {
+          const next = row.entries[index + 1] ?? row.entries[index - 1]
+          updateRules(() => row.entries.splice(index, 1), next ? `value-${next.key}-from` : addId)
+        },
+        { 'aria-label': `移除条件 ${index + 1}` },
+      ),
+    ])
   })
-  return disclosure(
-    `values-${row.key}`,
-    'value-section',
-    element('span', { className: 'rule-summary', text: omit ? '省略条件' : '值映射' }),
-    element('div', { className: 'value-list' }, [
-      button('添加条件', () => {
-        /** 新的值条件展示在最上方。 */
+  return element('div', { className: 'value-list' }, [
+    ...entries,
+    button(
+      omit ? '添加省略值' : '添加值映射',
+      () => {
         const entry = newValue()
-        updateRules(() => row.entries.unshift(entry), `value-${entry.key}-from`)
-      }),
-      ...entries,
-    ]),
-    row.entries.length,
-  )
+        updateRules(() => row.entries.push(entry), `value-${entry.key}-from`)
+      },
+      { id: addId },
+    ),
+  ])
+}
+
+/** 移除后将焦点移到相邻规则或添加按钮。 */
+const removeRule = (kind, row) => {
+  const rows = state.draft[kind]
+  const index = rows.indexOf(row)
+  const next = rows[index + 1] ?? rows[index - 1]
+  updateRules(() => rows.splice(index, 1), next ? `rule-${next.key}-${kind === 'defaults' ? 'prop' : 'from'}` : 'add-rule')
 }
 
 /**
@@ -579,32 +580,35 @@ const renderValues = (row, from, to) => {
  * @param row 草稿规则。
  * @param source 源组件。
  * @param target 目标组件。
- * @returns 可编辑的规则区块。
+ * @param hints 接口快照保存的核对结果。
+ * @returns 可编辑的映射关系和对应的值条件。
  */
-const renderMemberRule = (kind, row, source, target) => {
+const renderMemberRule = (kind, row, source, target, hints) => {
   /** 属性支持值映射和省略，插槽及事件使用名称映射。 */
   const allowedModes = kind === 'props' ? ['forward', 'map', 'omit', 'discard'] : ['rename', 'discard']
   /** 候选中保留当前选择，并过滤已占用名称。 */
   const origins = availableMembers(kind, row, 'source', source)
   const targets = availableMembers(kind, row, 'target', target)
   /** 能够给出具体名称时，将推荐放到第一位，等待用户确认。 */
-  const hints = context().catalog.suggestions[`${source.name}/${target.name}`]
   const recommended = recommendedTarget(kind, row.from, targets, hints)
   /** 展示解析器提供的值域或签名差异。 */
   const advice = hints?.[kind]?.[row.from]
-  const reasonText = advice?.name === recommended && typeof advice.reason === 'string' ? advice.reason : ''
+  const reasonText =
+    advice?.name === recommended && typeof advice.reason === 'string' ? advice.reason.replace(/^两边都有同名接口。/, '') : ''
   /** 显示推荐顺序时保持其它选项顺序。 */
   const choices = [
-    ...(recommended ? [[recommended, `${recommended}（推荐）`]] : []),
+    ...(recommended ? [[recommended, row.to === recommended ? recommended : `${recommended}（推荐）`]] : []),
     ...targets.filter(({ name }) => name !== recommended).map(({ name }) => [name, name]),
   ]
   /** 模板中的语义名称用于生成标签。 */
   const kindLabel = memberKinds[kind]
   const id = `rule-${row.key}`
+  const detailsId = `${id}-details`
+  const hasTarget = usesTarget(row)
+  const hasDetails = Object.hasOwn(detailLabels, row.mode)
   /** 当前成员决定条件控件的可选值。 */
   const from = source[kind].find(({ name }) => name === row.from)
   const to = target[kind].find(({ name }) => name === row.to)
-  /** 开启弃用或省略时移除目标占用。 */
   const fields = [
     field(
       `源${kindLabel}`,
@@ -618,10 +622,12 @@ const renderMemberRule = (kind, row, source, target) => {
             row.to = ''
             row.confirmed = false
             row.entries = row.entries.map((entry) => ({ ...entry, from: '' }))
+            if (hasDetails) state.open.set(detailsId, true)
           })
         },
         `选择源${kindLabel}`,
       ),
+      'rule-from',
     ),
     field(
       '处理方式',
@@ -635,35 +641,43 @@ const renderMemberRule = (kind, row, source, target) => {
             row.confirmed = false
             if (!usesTarget(row)) row.to = ''
             if (['map', 'omit'].includes(value) && !row.entries.length) row.entries = [newValue()]
+            if (Object.hasOwn(detailLabels, value)) state.open.set(detailsId, true)
           })
         },
       ),
+      'rule-mode',
     ),
-    ...(usesTarget(row)
-      ? [
-          field(
-            `目标${kindLabel}`,
-            choice(
-              `${id}-to`,
-              choices,
-              row.to,
-              (value) => {
-                updateRules(() => {
-                  row.to = value
-                  for (const entry of row.entries) entry.to = ''
-                })
-              },
-              `选择目标${kindLabel}`,
-            ),
+    ...(hasTarget ? [ruleArrow()] : []),
+    hasTarget
+      ? field(
+          `目标${kindLabel}`,
+          choice(
+            `${id}-to`,
+            choices,
+            row.to,
+            (value) => {
+              updateRules(() => {
+                row.to = value
+                for (const entry of row.entries) entry.to = ''
+                if (hasDetails) state.open.set(detailsId, true)
+              })
+            },
+            `选择目标${kindLabel}`,
           ),
-        ]
-      : []),
+          'rule-to',
+        )
+      : element('span', { className: 'rule-to rule-no-target', text: `不生成目标${kindLabel}` }),
+    button('移除', () => removeRule(kind, row), {
+      className: 'button compact rule-remove',
+      'aria-label': `移除${kindLabel}规则${row.from ? ` ${row.from}` : ''}`,
+    }),
   ]
   /** 弃用原因和确认随规则导出。 */
   const reason = ['omit', 'discard'].includes(row.mode)
     ? field(
         row.mode === 'discard' ? '弃用原因' : '省略原因',
         element('input', {
+          id: `${id}-reason`,
           type: 'text',
           value: row.reason,
           placeholder: '说明保留行为或弃用依据',
@@ -671,52 +685,42 @@ const renderMemberRule = (kind, row, source, target) => {
         }),
       )
     : null
-  /** 建议始终为显式选择，便于设计师核对语义。 */
-  const recommendation =
-    recommended && usesTarget(row)
-      ? element('p', { className: 'recommendation', text: `推荐 ${recommended}。${reasonText}请核对接口含义后确认。` })
-      : null
-  /** 为可用的属性值条件生成独立折叠列表。 */
-  const conditions = kind === 'props' && ['map', 'omit'].includes(row.mode) ? renderValues(row, from, to) : null
-  /** 规则收起时仍可辨认源和目标。 */
-  const title = row.from
-    ? `${row.from} ${usesTarget(row) ? `→ ${row.to || '待选择'}` : `· ${modes[row.mode]}`}`
-    : `新${kindLabel}规则`
-  return disclosure(
-    id,
-    'rule-item',
-    element('span', { className: 'rule-summary', text: title }),
-    element('div', { className: 'rule-body' }, [
-      element('div', { className: 'rule-fields' }, fields),
-      ...[recommendation, reason, conditions].filter(Boolean),
-      ...(row.mode === 'discard'
-        ? [
-            element('label', { className: 'confirmation' }, [
-              element('input', {
-                type: 'checkbox',
-                checked: row.confirmed,
-                onchange: (event) => updateText(row, 'confirmed', event.target.checked),
-              }),
-              element('span', { text: `确认弃用此${kindLabel}` }),
-            ]),
-          ]
-        : []),
-      element('div', { className: 'rule-footer' }, [
-        button('移除规则', () =>
-          updateRules(() => {
-            state.draft[kind] = state.draft[kind].filter((item) => item !== row)
+  const confirmation =
+    row.mode === 'discard'
+      ? element('label', { className: 'confirmation' }, [
+          element('input', {
+            type: 'checkbox',
+            checked: row.confirmed,
+            onchange: (event) => updateText(row, 'confirmed', event.target.checked),
           }),
-        ),
-      ]),
-    ]),
-  )
+          element('span', { text: `确认弃用此${kindLabel}` }),
+        ])
+      : null
+  const conditions = kind === 'props' && ['map', 'omit'].includes(row.mode) ? renderValues(row, from, to) : null
+  const details = hasDetails
+    ? disclosure(
+        detailsId,
+        'rule-details',
+        element('span', { text: detailLabels[row.mode] }),
+        element('div', { className: 'rule-detail-body' }, [reason, conditions, confirmation].filter(Boolean)),
+        { count: conditions ? `${row.entries.length} 项` : undefined, open: false },
+      )
+    : null
+  const recommendation = hasTarget && recommended && (!row.to || row.to === recommended)
+    ? (row.to ? reasonText : `建议目标 ${recommended}。${reasonText}`)
+    : ''
+  return element('li', { className: 'rule-entry', 'data-mode': row.mode }, [
+    element('div', { className: 'rule-grid mapping-row' }, fields),
+    ...(recommendation ? [element('p', { className: 'recommendation', text: recommendation })] : []),
+    ...(details ? [details] : []),
+  ])
 }
 
 /**
  * 绘制一项条件补值。
  * @param row 正在编辑的补值。
  * @param target 目标组件。
- * @returns 可折叠的补值控件。
+ * @returns 同行显示目标属性和补充值的控件。
  */
 const renderDefault = (row, target) => {
   /** 补值可以和正常映射共用一个目标，彼此充当缺省与显式值。 */
@@ -726,44 +730,34 @@ const renderDefault = (row, target) => {
   /** 根据目标成员的真实接口生成值输入。 */
   const prop = candidates.find(({ name }) => name === row.prop)
   const id = `rule-${row.key}`
-  return disclosure(
-    id,
-    'rule-item',
-    element('span', { className: 'rule-summary', text: row.prop || '新目标属性补值' }),
-    element('div', { className: 'rule-body' }, [
-      element('div', { className: 'rule-fields' }, [
-        field(
-          '补值目标属性',
-          choice(
-            `${id}-prop`,
-            candidates.map(({ name }) => [name, name]),
-            row.prop,
-            (value) => {
-              updateRules(() => {
-                row.prop = value
-                row.value = ''
-              })
-            },
-            '选择目标属性',
-          ),
+  return element('li', { className: 'rule-entry' }, [
+    element('div', { className: 'rule-grid mapping-row' }, [
+      field(
+        '补值目标属性',
+        choice(
+          `${id}-prop`,
+          candidates.map(({ name }) => [name, name]),
+          row.prop,
+          (value) => {
+            updateRules(() => {
+              row.prop = value
+              row.value = ''
+            })
+          },
+          '选择目标属性',
         ),
-        field(
-          '补充值',
-          literalControl(`${id}-value`, prop, row.value, (value) => updateText(row, 'value', value)),
-        ),
-      ]),
-      element('div', { className: 'rule-footer' }, [
-        button('移除补值', () =>
-          updateRules(() => {
-            state.draft.defaults = state.draft.defaults.filter((item) => item !== row)
-          }),
-        ),
-      ]),
+        'rule-to',
+      ),
+      field('补充值', literalControl(`${id}-value`, prop, row.value, (value) => updateText(row, 'value', value)), 'rule-value'),
+      button('移除', () => removeRule('defaults', row), {
+        className: 'button compact rule-remove',
+        'aria-label': `移除补值${row.prop ? ` ${row.prop}` : ''}`,
+      }),
     ]),
-  )
+  ])
 }
 
-/** 刷新折叠标题的配置进度，保留正在填写的输入框。 */
+/** 刷新各规则类别的配置进度，保留正在填写的输入框。 */
 const renderSectionCoverage = () => {
   /** 计数和实际启用的组件对一致。 */
   const { source, target } = context()
@@ -779,57 +773,93 @@ const renderSectionCoverage = () => {
 const renderRules = () => {
   /** 可编辑的规则由组件对的接口决定。 */
   const { source, target, catalog } = context()
+  const container = byId('rule-sections')
   if (!source || !target) {
-    byId('rule-sections').replaceChildren(element('p', { className: 'muted', text: '加载组件接口后配置映射。' }))
+    container.replaceChildren(element('p', { className: 'muted', text: '加载组件接口后配置映射。' }))
     return
   }
-  /** 接口快照自带的同名候选按当前组件对应用。 */
+  const kind = state.ruleKind
+  const kindLabel = memberKinds[kind]
+  const rows = state.draft[kind]
+  const isDefault = kind === 'defaults'
+  /** 同名候选和可新增的接口取决于当前草稿。 */
   const hints = catalog.suggestions[`${source.name}/${target.name}`]
-  byId('rule-sections').replaceChildren(
-    ...Object.entries(sections).map(([kind, label]) => {
-      /** 映射和补值使用各自的名称过滤。 */
-      const rows = state.draft[kind]
-      const isDefault = kind === 'defaults'
-      /** 同名关系在点击前也会按草稿重新计算。 */
-      const suggestions = isDefault ? [] : sameNameSuggestions(kind, rows, source, target, hints)
-      /** 只有还有源接口时才可以创建映射。 */
-      const available = isDefault
-        ? target.props.some((prop) => supportsLiteral(prop) && !rows.some((row) => row.prop === prop.name))
-        : source[kind].some(({ name }) => !rows.some(({ from }) => from === name))
-      return disclosure(
-        kind,
-        'rule-section',
-        element('span', { className: 'rule-summary', text: label }),
-        element('div', { className: 'rule-list' }, [
-          element('div', { className: 'rule-actions' }, [
-            button(
-              isDefault ? '添加补值' : `添加${memberKinds[kind]}规则`,
-              () => {
-                /** 新增项位于已配置规则上方。 */
-                const row = newRow(kind)
-                updateRules(() => rows.unshift(row), `rule-${row.key}-${isDefault ? 'prop' : 'from'}`)
-              },
-              { disabled: !available },
-            ),
-            ...(!isDefault
-              ? [
-                  button(
-                    `采用同名建议${suggestions.length ? `（${suggestions.length}）` : ''}`,
-                    () => {
-                      updateRules(() =>
-                        rows.unshift(...sameNameSuggestions(kind, rows, source, target, hints).map((row) => newRow(kind, row))),
-                      )
-                    },
-                    { disabled: !suggestions.length, 'aria-label': `采用${memberKinds[kind]}同名建议` },
-                  ),
-                ]
-              : []),
-          ]),
-          ...rows.map((row) => (isDefault ? renderDefault(row, target) : renderMemberRule(kind, row, source, target))),
+  const suggestions = isDefault ? [] : sameNameSuggestions(kind, rows, source, target, hints)
+  const available = isDefault
+    ? target.props.some((prop) => supportsLiteral(prop) && !rows.some((row) => row.prop === prop.name))
+    : source[kind].some(({ name }) => !rows.some(({ from }) => from === name))
+  const categories = Object.entries(sections).map(([category, label]) => {
+    const id = `rule-category-${category}`
+    return element(
+      'button',
+      {
+        id,
+        type: 'button',
+        className: 'rule-category',
+        'aria-pressed': String(category === kind),
+        'aria-controls': 'active-rules',
+        onclick: () => {
+          if (state.ruleKind === category) return
+          state.ruleKind = category
+          renderRules()
+          byId(id).focus({ preventScroll: true })
+        },
+      },
+      [element('span', { text: label }), element('span', { id: `${category}-count`, className: 'rule-coverage' })],
+    )
+  })
+  const column = (label, position, component) =>
+    element('span', { className: `rule-column ${position}` }, [
+      element('span', { text: label }),
+      ...(component ? [element('code', { text: component.name })] : []),
+    ])
+  const columns = isDefault
+    ? [column('目标属性', 'rule-to', target), column('补充值', 'rule-value')]
+    : [column(`源${kindLabel}`, 'rule-from', source), column('处理方式', 'rule-mode'), column(`目标${kindLabel}`, 'rule-to', target)]
+  const empty = available
+    ? `还没有${isDefault ? '补值' : `${kindLabel}映射`}规则。`
+    : isDefault
+      ? '目标组件没有可补值的属性。'
+      : `源组件没有可配置的${kindLabel}。`
+  container.replaceChildren(
+    element('div', { className: 'rule-categories', role: 'group', 'aria-label': '规则类别' }, categories),
+    element('div', { id: 'active-rules', className: 'rule-list' }, [
+      element('div', { className: 'rule-actions' }, [
+        button(
+          isDefault ? '添加补值' : `添加${kindLabel}规则`,
+          () => {
+            const row = newRow(kind)
+            updateRules(() => rows.unshift(row), `rule-${row.key}-${isDefault ? 'prop' : 'from'}`)
+          },
+          { id: 'add-rule', className: 'button compact primary', disabled: !available },
+        ),
+        ...(!isDefault
+          ? [
+              button(
+                `采用同名建议${suggestions.length ? `（${suggestions.length}）` : ''}`,
+                () => {
+                  const additions = sameNameSuggestions(kind, rows, source, target, hints).map((row) => newRow(kind, row))
+                  if (additions.length) updateRules(() => rows.unshift(...additions), `rule-${additions[0].key}-from`)
+                },
+                { disabled: !suggestions.length, 'aria-label': `采用${kindLabel}同名建议` },
+              ),
+            ]
+          : []),
+      ]),
+      element('div', { className: 'rule-matrix', 'data-kind': kind }, [
+        element('div', { className: 'rule-grid mapping-header', 'aria-hidden': 'true' }, [
+          ...columns,
+          column('操作', 'rule-remove'),
         ]),
-        '',
-      )
-    }),
+        rows.length
+          ? element(
+              'ul',
+              { className: 'rule-rows', role: 'list' },
+              rows.map((row) => (isDefault ? renderDefault(row, target) : renderMemberRule(kind, row, source, target, hints))),
+            )
+          : element('p', { className: 'muted rules-empty', text: empty }),
+      ]),
+    ]),
   )
   renderSectionCoverage()
 }
