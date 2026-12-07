@@ -1,0 +1,16 @@
+{
+  "name": "ts-ui-mapping-web",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "export:catalog": "node scripts/export-catalog.mjs"
+  },
+  "dependencies": {
+    "@tapstitch/td-ui": "1.0.7",
+    "@tapstitch/ts-ui": "1.0.349",
+    "element-plus": "2.11.9"
+  }
+}

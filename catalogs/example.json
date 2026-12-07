@@ -1,0 +1,229 @@
+{
+  "schemaVersion": 1,
+  "label": "提示条示例",
+  "demo": true,
+  "versions": { "@tapstitch/ts-ui": "1.0.349", "@tapstitch/td-ui": "1.0.7" },
+  "referenceVersion": "2.11.9",
+  "components": [
+    {
+      "name": "TsAlert",
+      "side": "source",
+      "references": ["ElAlert"],
+      "props": [
+        {
+          "name": "type",
+          "type": "提示类型",
+          "kinds": ["string"],
+          "values": ["info", "success", "warning", "error"],
+          "defaultValue": { "state": "known", "value": "info" }
+        },
+        { "name": "title", "type": "string", "kinds": ["string"], "defaultValue": { "state": "known", "value": "" } },
+        { "name": "description", "type": "string", "kinds": ["string"], "defaultValue": { "state": "known", "value": "" } },
+        { "name": "activeText", "type": "操作文案", "kinds": [], "defaultValue": { "state": "absent" } },
+        { "name": "closable", "type": "boolean", "kinds": ["boolean"], "defaultValue": { "state": "known", "value": true } },
+        { "name": "showIcon", "type": "boolean", "kinds": ["boolean"], "defaultValue": { "state": "known", "value": true } }
+      ],
+      "slots": [{ "name": "title" }, { "name": "default" }, { "name": "active" }],
+      "events": [
+        { "name": "on-to-link", "signature": "()" },
+        { "name": "close", "signature": "(event: MouseEvent)" }
+      ]
+    },
+    {
+      "name": "TdAlert",
+      "side": "target",
+      "props": [
+        {
+          "name": "tone",
+          "type": "提示类型",
+          "kinds": ["string"],
+          "values": ["info", "success", "warning", "danger", "neutral"],
+          "defaultValue": { "state": "known", "value": "neutral" }
+        },
+        { "name": "title", "type": "string", "kinds": ["string"], "defaultValue": { "state": "known", "value": "" } },
+        { "name": "description", "type": "string", "kinds": ["string"], "defaultValue": { "state": "known", "value": "" } },
+        { "name": "actionLabel", "type": "string", "kinds": ["string"], "defaultValue": { "state": "known", "value": "" } },
+        { "name": "closable", "type": "boolean", "kinds": ["boolean"], "defaultValue": { "state": "known", "value": true } },
+        {
+          "name": "closeLabel",
+          "type": "string",
+          "kinds": ["string"],
+          "defaultValue": { "state": "known", "value": "Dismiss alert" }
+        },
+        { "name": "leadingIcon", "type": "boolean", "kinds": ["boolean"], "defaultValue": { "state": "known", "value": true } }
+      ],
+      "slots": [{ "name": "title" }, { "name": "default" }, { "name": "action" }],
+      "events": [
+        { "name": "action", "signature": "(event: MouseEvent)" },
+        { "name": "close", "signature": "(event: MouseEvent)" },
+        { "name": "update:open", "signature": "(value: boolean)" }
+      ]
+    },
+    {
+      "name": "ElAlert",
+      "side": "reference",
+      "props": [
+        {
+          "name": "title",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "title",
+          "type": "string",
+          "kinds": ["string"],
+          "values": [],
+          "defaultValue": { "state": "known", "value": "" }
+        },
+        {
+          "name": "description",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "description",
+          "type": "string",
+          "kinds": ["string"],
+          "values": [],
+          "defaultValue": { "state": "known", "value": "" }
+        },
+        {
+          "name": "type",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "type",
+          "type": "\"error\" | \"primary\" | \"success\" | \"warning\" | \"info\"",
+          "kinds": ["string"],
+          "values": ["error", "primary", "success", "warning", "info"],
+          "defaultValue": { "state": "known", "value": "info" }
+        },
+        {
+          "name": "closable",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "closable",
+          "type": "EpPropMergeType<BooleanConstructor, unknown, unknown>",
+          "kinds": ["boolean"],
+          "values": [],
+          "defaultValue": { "state": "known", "value": true }
+        },
+        {
+          "name": "closeText",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "close-text",
+          "type": "string",
+          "kinds": ["string"],
+          "values": [],
+          "defaultValue": { "state": "known", "value": "" }
+        },
+        {
+          "name": "showIcon",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "show-icon",
+          "type": "boolean",
+          "kinds": ["boolean"],
+          "values": [],
+          "defaultValue": { "state": "known", "value": false }
+        },
+        {
+          "name": "center",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "center",
+          "type": "boolean",
+          "kinds": ["boolean"],
+          "values": [],
+          "defaultValue": { "state": "known", "value": false }
+        },
+        {
+          "name": "effect",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "effect",
+          "type": "\"dark\" | \"light\"",
+          "kinds": ["string"],
+          "values": ["dark", "light"],
+          "defaultValue": { "state": "known", "value": "light" }
+        },
+        {
+          "name": "showAfter",
+          "origin": "声明",
+          "required": false,
+          "deprecated": true,
+          "attribute": "show-after",
+          "type": "number",
+          "kinds": ["number"],
+          "values": [],
+          "defaultValue": { "state": "absent" }
+        },
+        {
+          "name": "hideAfter",
+          "origin": "声明",
+          "required": false,
+          "deprecated": true,
+          "attribute": "hide-after",
+          "type": "number",
+          "kinds": ["number"],
+          "values": [],
+          "defaultValue": { "state": "absent" }
+        },
+        {
+          "name": "autoClose",
+          "origin": "声明",
+          "required": false,
+          "deprecated": true,
+          "attribute": "auto-close",
+          "type": "number",
+          "kinds": ["number"],
+          "values": [],
+          "defaultValue": { "state": "absent" }
+        }
+      ],
+      "slots": [
+        { "name": "icon", "origin": "发布类型", "required": false, "deprecated": false, "signature": "(_: {}): any" },
+        { "name": "title", "origin": "发布类型", "required": false, "deprecated": false, "signature": "(_: {}): any" },
+        { "name": "default", "origin": "发布类型", "required": false, "deprecated": false, "signature": "(_: {}): any" }
+      ],
+      "events": [
+        { "name": "close", "origin": "发布类型", "required": false, "deprecated": false, "signature": "(evt: MouseEvent): any" }
+      ]
+    }
+  ],
+  "suggestions": {
+    "TsAlert/TdAlert": {
+      "props": { "activeText": "actionLabel", "type": "tone", "showIcon": "leadingIcon" },
+      "slots": { "active": "action" },
+      "events": { "on-to-link": "action" },
+      "sameNames": { "slots": ["default"], "events": ["close"] }
+    }
+  },
+  "examples": [
+    {
+      "label": "连接异常",
+      "source": "TsAlert",
+      "target": "TdAlert",
+      "props": { "title": "连接已中断", "type": "error", "activeText": "重新连接", "closable": false },
+      "events": { "on-to-link": "reconnect" }
+    },
+    {
+      "label": "普通提示",
+      "source": "TsAlert",
+      "target": "TdAlert",
+      "props": { "title": "设置已保存", "type": "success" },
+      "slots": { "default": "更新将在几分钟内生效。" }
+    },
+    {
+      "label": "自定义操作插槽",
+      "source": "TsAlert",
+      "target": "TdAlert",
+      "props": { "title": "有新的更新", "type": "info" },
+      "slots": { "active": "查看详情" }
+    }
+  ]
+}

@@ -1,0 +1,1691 @@
+import { attributeName, normalizeCatalog, packages, referenceCandidates, sideLabels, versionLabel } from './catalog.js'
+import {
+  memberKinds,
+  recommendedTarget,
+  restoreMappingGroup,
+  ruleCoverage,
+  sameNameSuggestions,
+  serializeGroup,
+  supportsLiteral,
+  usesTarget,
+} from './mapping.js'
+import { previewExample } from './preview.js'
+import { readLegacyDrafts, removeLegacyDraft } from './draft-store.js'
+import {
+  directorySetting,
+  listRuleFiles,
+  nextCopyId,
+  parseRuleFile,
+  pickRuleDirectory,
+  readRuleFile,
+  supportsRuleDirectory,
+  writeRuleFile,
+} from './rule-directory.js'
+
+/** 规则文件保存在授权目录，当前编辑内容保留在页面内存。 */
+const state = {
+  catalogs: [],
+  catalogIndex: -1,
+  directory: null,
+  directoryLoading: true,
+  directoryRemembered: true,
+  readAccess: false,
+  writeAccess: false,
+  files: [],
+  busy: false,
+  activeFile: null,
+  activeLegacy: null,
+  legacy: readLegacyDrafts(),
+  legacyOffered: false,
+  selection: { source: '', target: '' },
+  draft: null,
+  kind: 'props',
+  sample: 0,
+  dirty: false,
+  open: new Map(),
+  output: null,
+}
+
+/** 规则和条件都有独立的折叠及焦点标识。 */
+let nextKey = 0
+
+/** 确定前端允许编辑的四种规则分类。 */
+const sections = { props: '属性映射', defaults: '目标属性补值', slots: '插槽映射', events: '事件映射' }
+
+/** 模式的名称与迁移器使用的 JSON 值对应。 */
+const modes = {
+  forward: '保留原值',
+  map: '按值映射',
+  omit: '按值省略',
+  rename: '映射名称',
+  discard: '弃用',
+}
+
+/**
+ * 查找页面入口中的控件。
+ * @param id 元素标识。
+ * @returns 页面元素。
+ */
+const byId = (id) => document.getElementById(id)
+
+/**
+ * 构建 DOM 元素。接口数据和文本都通过文本属性显示。
+ * @param tag HTML 标签。
+ * @param properties 属性与事件。
+ * @param children 子内容。
+ * @returns 已生成的元素。
+ */
+const element = (tag, properties = {}, children = []) => {
+  /** 先生成选项，再填充选择值。 */
+  const node = document.createElement(tag)
+  node.append(...children)
+  for (const [key, value] of Object.entries(properties)) {
+    if (key === 'text') node.textContent = value
+    else if (key.startsWith('on')) node.addEventListener(key.slice(2), value)
+    else if (key in node) node[key] = value
+    else node.setAttribute(key, value)
+  }
+  return node
+}
+
+/**
+ * 创建可复用的按钮。
+ * @param text 操作名称。
+ * @param action 点击后的处理。
+ * @param properties 可用状态等按钮属性。
+ * @returns 操作按钮。
+ */
+const button = (text, action, properties = {}) =>
+  element('button', { type: 'button', className: 'button compact', text, onclick: action, ...properties })
+
+/**
+ * 构建字段与关联的可访问标签。
+ * @param label 字段名称。
+ * @param control 输入控件。
+ * @returns 标签和控件。
+ */
+const field = (label, control) => element('label', { className: 'field' }, [element('span', { text: label }), control])
+
+/**
+ * 填充控件的候选项。
+ * @param control 下拉框。
+ * @param items 候选值和标签。
+ * @param value 当前选择。
+ * @param placeholder 未选择时的说明。
+ */
+const fillSelect = (control, items, value, placeholder) => {
+  control.replaceChildren(
+    ...(placeholder ? [element('option', { value: '', text: placeholder })] : []),
+    ...items.map(([value, text]) => element('option', { value, text })),
+  )
+  control.value = value
+}
+
+/**
+ * 使用统一的方式生成草稿下拉框。
+ * @param id 控件标识，用于恢复焦点。
+ * @param items 候选值和标签。
+ * @param value 草稿已选择的值。
+ * @param change 选择变化后的回调。
+ * @param placeholder 空白项文案。
+ * @returns 草稿选择控件。
+ */
+const choice = (id, items, value, change, placeholder) => {
+  /** 部件重绘不改变当前草稿选择。 */
+  const control = element('select', { id, onchange: (event) => change(event.target.value) })
+  fillSelect(control, items, value, placeholder)
+  return control
+}
+
+/**
+ * 绘制可以独立收起的区块。
+ * @param key 折叠状态的标识。
+ * @param className 区块样式。
+ * @param title 标题内容。
+ * @param body 区块正文。
+ * @param count 可选的数量信息。
+ * @returns 可折叠的区块。
+ */
+const disclosure = (key, className, title, body, count) => {
+  /** 使用原生 details，保留键盘操作和展开状态。 */
+  const summary = element('summary', { className: 'row-heading' }, [
+    title,
+    ...(count === undefined ? [] : [element('span', { id: `${key}-count`, className: 'count', text: count })]),
+  ])
+  return element(
+    'details',
+    {
+      className,
+      open: state.open.get(key) ?? true,
+      ontoggle: (event) => state.open.set(key, event.currentTarget.open),
+    },
+    [summary, body],
+  )
+}
+
+/** 从已加载的目录中读取当前版本和选中的组件。 */
+const context = () => {
+  /** 组件声明以当前选中的快照为准。 */
+  const catalog = state.catalogs[state.catalogIndex]?.catalog
+  return {
+    catalog,
+    source: catalog?.components.find(({ name }) => name === state.selection.source),
+    target: catalog?.components.find(({ name }) => name === state.selection.target),
+  }
+}
+
+/**
+ * 提示组件接口目录读入的结果。
+ * @param message 状态文案。
+ * @param error 是否显示为错误。
+ */
+const catalogFeedback = (message, error = false) => {
+  /** 目录错误不覆盖草稿本身的校验结果。 */
+  const result = byId('catalog-feedback')
+  result.textContent = message
+  result.hidden = !message
+  result.dataset.state = error ? 'error' : 'ok'
+}
+
+/**
+ * 构建一种规则的空行，可用已确认的名称初始化。
+ * @param kind 规则类别。
+ * @param initial 初始映射。
+ * @returns 带独立标识的规则行。
+ */
+const newRow = (kind, initial = {}) => ({
+  key: ++nextKey,
+  ...(kind === 'defaults' ? { prop: '', value: '' } : { from: '', to: '', mode: kind === 'props' ? 'forward' : 'rename' }),
+  reason: '',
+  confirmed: false,
+  entries: [],
+  ...initial,
+})
+
+/** 原值和目标值都先保留编辑文本，校验时解析数据类型。 */
+const newValue = () => ({ key: ++nextKey, from: '', to: '' })
+
+/**
+ * 打开一份已读入的规则，或按当前组件对初始化新草稿。
+ * @param options 文件来源、已恢复的规则或示例选择。
+ */
+const beginDraft = ({ draft, file, legacy, demo = false } = {}) => {
+  /** 新组件对决定组名和默认的对照组件。 */
+  const { catalog, source, target } = context()
+  const references = new Set(componentOptions(catalog, 'reference').map(([name]) => name))
+  const reference = referenceCandidates(source, target).find((name) => references.has(name)) ?? ''
+  state.draft = {
+    id: draft?.id ?? (source ? attributeName(source.name) : ''),
+    label: draft?.label ?? (source && target ? `${source.name} → ${target.name}` : ''),
+    reference: draft?.reference ?? reference,
+    props: [],
+    defaults: [],
+    slots: [],
+    events: [],
+  }
+  if (draft) {
+    for (const kind of Object.keys(sections)) {
+      /** 读到磁盘或旧草稿中的规则时重建控件标识。 */
+      state.draft[kind] = (draft[kind] ?? []).map(({ key, entries, ...row }) =>
+        newRow(kind, {
+          ...row,
+          entries: Array.isArray(entries) ? entries.filter(Boolean).map(({ from, to }) => ({ ...newValue(), from, to })) : [],
+        }),
+      )
+    }
+  } else if (demo && source?.name === 'TsAlert' && target?.name === 'TdAlert') {
+    state.draft.props = [newRow('props', { from: 'activeText', to: 'actionLabel' })]
+  }
+  state.activeFile = file ?? null
+  state.activeLegacy = legacy ?? null
+  state.dirty = Boolean(legacy)
+  state.sample = 0
+  state.kind = 'props'
+  state.open = new Map()
+  byId('group-id').value = state.draft.id
+  byId('group-label').value = state.draft.label
+  for (const side of ['source', 'target', 'reference']) byId(`${side}-filter`).value = ''
+  render()
+}
+
+/**
+ * 获取指定侧的可选组件。
+ * @param catalog 当前目录。
+ * @param side 组件所在侧。
+ * @returns 可供选择的组件名称和文案。
+ */
+const componentOptions = (catalog, side) =>
+  (catalog?.components ?? []).filter((component) => component.side === side).map(({ name }) => [name, name])
+
+/**
+ * 为源组件选择之前使用或当前目录中最接近的目标。
+ * @param catalog 当前接口目录。
+ * @param source 源组件名。
+ * @returns 可以打开的目标组件名。
+ */
+const targetForSource = (catalog, source) => {
+  /** 使用目录生成时已从实际组件库确认的配对建议。 */
+  const suggested = Object.keys(catalog.suggestions)
+    .find((key) => key.startsWith(`${source}/`))
+    ?.split('/')[1]
+  /** 所有默认选择都要出现在目标库的下拉框中。 */
+  const targets = new Set(componentOptions(catalog, 'target').map(([name]) => name))
+  return [suggested, `Td${source.slice(2)}`].find((name) => targets.has(name)) ?? targets.values().next().value
+}
+
+/**
+ * 在选定目录中以默认组件对进入编辑。
+ * @param index 目录索引。
+ */
+const selectCatalog = (index) => {
+  state.catalogIndex = index
+  /** 打开磁盘文件时由文件选择其对应的目录和组件对。 */
+  const catalog = state.catalogs[index].catalog
+  state.selection.source = componentOptions(catalog, 'source')[0][0]
+  state.selection.target = targetForSource(catalog, state.selection.source)
+  beginDraft({ demo: catalog.demo })
+}
+
+/**
+ * 刷新一侧的组件下拉框，并按名称过滤完整目录。
+ * @param side 源、目标或 Element Plus 对照所在侧。
+ */
+const renderComponentSelect = (side) => {
+  /** 当前选择始终保留在候选中，方便连续检索其它组件。 */
+  const { catalog } = context()
+  const options = componentOptions(catalog, side)
+  const selected = side === 'reference' ? state.draft.reference : state.selection[side]
+  /** 在完整目录里按组件名搜索。 */
+  const filter = byId(`${side}-filter`)
+  filter.hidden = options.length < 2
+  const query = filter.value.trim().toLowerCase()
+  const filtered = options.filter(([name]) => name === selected || name.toLowerCase().includes(query))
+  /** Element Plus 只参与接口对照。 */
+  const control = byId(`${side}-component`)
+  fillSelect(
+    control,
+    filtered,
+    filtered.some(([name]) => name === selected) ? selected : '',
+    filtered.length ? '请选择组件' : '暂无匹配组件',
+  )
+  control.disabled = !filtered.length
+  if (side === 'reference') {
+    byId('reference-field').hidden = !options.length
+    byId('reference-library').textContent = ['Element Plus', catalog?.referenceVersion].filter(Boolean).join(' ')
+  }
+}
+
+/** 根据加载目录与组件状态刷新选择区。 */
+const renderSelection = () => {
+  /** 目录名称同时包含版本，避免选择相似的不同安装包。 */
+  const { catalog, source, target } = context()
+  fillSelect(
+    byId('catalog-select'),
+    state.catalogs.map(({ catalog, title }, index) => [String(index), `${title} · ${versionLabel(catalog)}`]),
+    catalog ? String(state.catalogIndex) : '',
+    catalog ? undefined : '请选择组件接口目录',
+  )
+  byId('catalog-select').disabled = !state.catalogs.length
+  for (const side of ['source', 'target', 'reference']) renderComponentSelect(side)
+
+  /** 文案展示当前接口的来源，区分示例和团队真实快照。 */
+  const origin = byId('catalog-origin')
+  origin.textContent = state.catalogs[state.catalogIndex]?.origin ?? ''
+  origin.hidden = !catalog
+  for (const id of ['group-label', 'group-id', 'reset-group']) byId(id).disabled = !source || !target
+  /** 已打开文件的名称固定，避免编辑时隐式生成另一份文件。 */
+  byId('group-id').readOnly = Boolean(state.activeFile)
+}
+
+/** 刷新当前接口类别及两侧组件的对照表。 */
+const renderInterfaces = () => {
+  /** 展示明确选择的接口类别。 */
+  const kind = state.kind
+  for (const tab of byId('interface-tabs').querySelectorAll('button')) {
+    tab.setAttribute('aria-pressed', String(tab.dataset.kind === kind))
+  }
+
+  /** Element Plus 对照使用和其它组件相同的属性、插槽与事件视图。 */
+  const { catalog, source, target } = context()
+  const reference = catalog?.components.find(({ name }) => name === state.draft.reference)
+  /** 分开列出各组件的成员数量。 */
+  const cards = [source, target, reference].filter(Boolean).map((component) => {
+    /** 已声明的默认值包括空字符串和 false。 */
+    const rows = component[kind].map((member) => {
+      /** 区分插槽与事件的模板名称。 */
+      const prefix = kind === 'slots' ? '#' : kind === 'events' ? '@' : ''
+      /** 对照组件属性类型和插槽、事件签名。 */
+      const metadata =
+        kind === 'props' ? member.values.map((value) => JSON.stringify(value)).join(' | ') || member.type : member.signature
+      /** 属性默认值来自发布包类型或声明。 */
+      const defaultValue = member.defaultValue
+      return element('tr', {}, [
+        element('td', {}, [
+          element('code', { text: prefix + member.name }),
+          ...(member.required || member.deprecated
+            ? [
+                element('span', {
+                  className: 'member-note',
+                  text: [member.required && '必填', member.deprecated && '已弃用'].filter(Boolean).join(' · '),
+                }),
+              ]
+            : []),
+        ]),
+        element('td', { className: 'interface-details' }, [
+          element('span', { text: metadata || '待确认' }),
+          ...(defaultValue?.state === 'known'
+            ? [element('span', { className: 'member-note', text: `默认 ${JSON.stringify(defaultValue.value) ?? 'undefined'}` })]
+            : []),
+        ]),
+      ])
+    })
+    /** 控制长接口列表的滚动范围。 */
+    const header = element('span', {}, [
+      element('span', { className: 'interface-role', text: `${sideLabels[component.side]} ` }),
+      element('code', { text: component.name }),
+    ])
+    const table = rows.length
+      ? element('div', { className: 'interface-table', tabIndex: 0 }, [
+          element('table', {}, [
+            element('thead', {}, [
+              element('tr', {}, [
+                element('th', { text: memberKinds[kind] }),
+                element('th', { text: kind === 'props' ? '类型及默认值' : '签名' }),
+              ]),
+            ]),
+            element('tbody', {}, rows),
+          ]),
+        ])
+      : element('p', { className: 'muted', text: `快照中暂无${memberKinds[kind]}声明。` })
+    return disclosure(`interface-${component.side}`, 'interface-card', header, table, rows.length)
+  })
+  if (catalog && !reference) {
+    /** 标出可手动选择的对照目录，以及缺少对照接口的旧目录。 */
+    const text = componentOptions(catalog, 'reference').length
+      ? '选择一个 Element Plus 组件查看接口。'
+      : '当前目录未包含 Element Plus 接口。可加载带对照组件的接口 JSON。'
+    cards.push(element('div', { className: 'interface-card' }, [element('p', { className: 'muted', text })]))
+  }
+  byId('interfaces').replaceChildren(
+    ...(cards.length ? cards : [element('p', { className: 'muted', text: '选择组件后查看接口。' })]),
+  )
+}
+
+/**
+ * 对筛选条件和规则变更统一刷新。
+ * @param change 草稿修改。
+ * @param focusId 完成操作后聚焦的控件。
+ */
+const updateRules = (change, focusId = document.activeElement?.id) => {
+  change()
+  state.dirty = true
+  renderRules()
+  renderOutput()
+  if (focusId) byId(focusId)?.focus({ preventScroll: true })
+}
+
+/**
+ * 更新草稿里的输入文本，尽量保留编辑焦点。
+ * @param row 正在修改的行。
+ * @param key 当前字段。
+ * @param value 新值。
+ */
+const updateText = (row, key, value) => {
+  row[key] = value
+  state.dirty = true
+  renderSectionCoverage()
+  renderOutput()
+}
+
+/**
+ * 将同一分类已占用的名称从选择项中移除。
+ * @param kind 成员类别。
+ * @param row 当前规则。
+ * @param side 来源或目标。
+ * @param component 当前一侧的组件。
+ * @returns 可以继续选择的成员。
+ */
+const availableMembers = (kind, row, side, component) => {
+  /** 当前规则已有的选择仍然保留。 */
+  const key = side === 'source' ? 'from' : 'to'
+  /** 弃用和省略不占用任何目标。 */
+  const used = new Set(
+    state.draft[kind].filter((item) => item !== row && (side === 'source' || usesTarget(item))).map((item) => item[key]),
+  )
+  return component[kind].filter(({ name }) => !used.has(name))
+}
+
+/**
+ * 创建属性值的输入或枚举选项。
+ * @param id 控件标识。
+ * @param prop 值所属属性。
+ * @param current 正在填写的值。
+ * @param change 值修改回调。
+ * @param used 同一条件列表已使用的旧值。
+ * @returns 值控件。
+ */
+const literalControl = (id, prop, current, change, used = new Set()) => {
+  /** 枚举和布尔属性可直接选值。 */
+  const values = prop?.values.length
+    ? prop.values
+    : prop?.kinds.join() === 'boolean'
+      ? [false, true]
+      : prop?.kinds.join() === 'null'
+        ? [null]
+        : []
+  if (values.length) {
+    /** 当前已选择的旧值保留在列表里。 */
+    const items = values.map((value) => JSON.stringify(value)).filter((value) => !used.has(value) || value === current)
+    return choice(
+      id,
+      items.map((value) => [value, value]),
+      current,
+      (value) => {
+        change(value)
+        renderRules()
+        byId(id)?.focus({ preventScroll: true })
+      },
+      '请选择值',
+    )
+  }
+  /** 字符串属性允许直接填文案，其它输入可使用 JSON 标量。 */
+  const textOnly = prop?.kinds.join() === 'string'
+  return element('input', {
+    id,
+    type: 'text',
+    className: 'mono',
+    autocomplete: 'off',
+    value: current,
+    disabled: !prop,
+    placeholder: textOnly ? '留空文本可填 ""' : '例如 "值" 或 123',
+    oninput: (event) => change(event.target.value),
+  })
+}
+
+/**
+ * 绘制一个映射条件或旧值省略条件。
+ * @param row 属性规则。
+ * @param from 源属性。
+ * @param to 目标属性。
+ * @returns 可添加和独立折叠的条件列表。
+ */
+const renderValues = (row, from, to) => {
+  /** 省略条件只有源端字面量。 */
+  const omit = row.mode === 'omit'
+  /** 单个条件可以有独立的展开状态。 */
+  const entries = row.entries.map((entry, index) => {
+    /** 已选择的旧值不再出现在其它条件中。 */
+    const used = new Set(row.entries.filter((item) => item !== entry).map((item) => item.from))
+    /** 系统用稳定的标识保留输入焦点。 */
+    const id = `value-${entry.key}`
+    const fields = [
+      field(
+        '旧值',
+        literalControl(`${id}-from`, from, entry.from, (value) => updateText(entry, 'from', value), used),
+      ),
+      ...(omit
+        ? []
+        : [
+            field(
+              '新值',
+              literalControl(`${id}-to`, to, entry.to, (value) => updateText(entry, 'to', value)),
+            ),
+          ]),
+    ]
+    return disclosure(
+      id,
+      'value-item',
+      element('span', { text: `条件 ${index + 1}${entry.from ? ` · ${entry.from}` : ''}` }),
+      element('div', { className: 'rule-body' }, [
+        element('div', { className: 'rule-fields' }, fields),
+        element('div', { className: 'rule-footer' }, [
+          button('移除条件', () =>
+            updateRules(() => {
+              row.entries = row.entries.filter((item) => item !== entry)
+            }),
+          ),
+        ]),
+      ]),
+    )
+  })
+  return disclosure(
+    `values-${row.key}`,
+    'value-section',
+    element('span', { className: 'rule-summary', text: omit ? '省略条件' : '值映射' }),
+    element('div', { className: 'value-list' }, [
+      button('添加条件', () => {
+        /** 新的值条件展示在最上方。 */
+        const entry = newValue()
+        updateRules(() => row.entries.unshift(entry), `value-${entry.key}-from`)
+      }),
+      ...entries,
+    ]),
+    row.entries.length,
+  )
+}
+
+/**
+ * 绘制单条源成员映射或弃用规则。
+ * @param kind 接口类别。
+ * @param row 草稿规则。
+ * @param source 源组件。
+ * @param target 目标组件。
+ * @returns 可编辑的规则区块。
+ */
+const renderMemberRule = (kind, row, source, target) => {
+  /** 属性支持值映射和省略，插槽及事件使用名称映射。 */
+  const allowedModes = kind === 'props' ? ['forward', 'map', 'omit', 'discard'] : ['rename', 'discard']
+  /** 候选中保留当前选择，并过滤已占用名称。 */
+  const origins = availableMembers(kind, row, 'source', source)
+  const targets = availableMembers(kind, row, 'target', target)
+  /** 能够给出具体名称时，将推荐放到第一位，等待用户确认。 */
+  const hints = context().catalog.suggestions[`${source.name}/${target.name}`]
+  const recommended = recommendedTarget(kind, row.from, targets, hints)
+  /** 展示解析器提供的值域或签名差异。 */
+  const advice = hints?.[kind]?.[row.from]
+  const reasonText = advice?.name === recommended && typeof advice.reason === 'string' ? advice.reason : ''
+  /** 显示推荐顺序时保持其它选项顺序。 */
+  const choices = [
+    ...(recommended ? [[recommended, `${recommended}（推荐）`]] : []),
+    ...targets.filter(({ name }) => name !== recommended).map(({ name }) => [name, name]),
+  ]
+  /** 模板中的语义名称用于生成标签。 */
+  const kindLabel = memberKinds[kind]
+  const id = `rule-${row.key}`
+  /** 当前成员决定条件控件的可选值。 */
+  const from = source[kind].find(({ name }) => name === row.from)
+  const to = target[kind].find(({ name }) => name === row.to)
+  /** 开启弃用或省略时移除目标占用。 */
+  const fields = [
+    field(
+      `源${kindLabel}`,
+      choice(
+        `${id}-from`,
+        origins.map(({ name }) => [name, name]),
+        row.from,
+        (value) => {
+          updateRules(() => {
+            row.from = value
+            row.to = ''
+            row.confirmed = false
+            row.entries = row.entries.map((entry) => ({ ...entry, from: '' }))
+          })
+        },
+        `选择源${kindLabel}`,
+      ),
+    ),
+    field(
+      '处理方式',
+      choice(
+        `${id}-mode`,
+        allowedModes.map((mode) => [mode, modes[mode]]),
+        row.mode,
+        (value) => {
+          updateRules(() => {
+            row.mode = value
+            row.confirmed = false
+            if (!usesTarget(row)) row.to = ''
+            if (['map', 'omit'].includes(value) && !row.entries.length) row.entries = [newValue()]
+          })
+        },
+      ),
+    ),
+    ...(usesTarget(row)
+      ? [
+          field(
+            `目标${kindLabel}`,
+            choice(
+              `${id}-to`,
+              choices,
+              row.to,
+              (value) => {
+                updateRules(() => {
+                  row.to = value
+                  for (const entry of row.entries) entry.to = ''
+                })
+              },
+              `选择目标${kindLabel}`,
+            ),
+          ),
+        ]
+      : []),
+  ]
+  /** 弃用原因和确认随规则导出。 */
+  const reason = ['omit', 'discard'].includes(row.mode)
+    ? field(
+        row.mode === 'discard' ? '弃用原因' : '省略原因',
+        element('input', {
+          type: 'text',
+          value: row.reason,
+          placeholder: '说明保留行为或弃用依据',
+          oninput: (event) => updateText(row, 'reason', event.target.value),
+        }),
+      )
+    : null
+  /** 建议始终为显式选择，便于设计师核对语义。 */
+  const recommendation =
+    recommended && usesTarget(row)
+      ? element('p', { className: 'recommendation', text: `推荐 ${recommended}。${reasonText}请核对接口含义后确认。` })
+      : null
+  /** 为可用的属性值条件生成独立折叠列表。 */
+  const conditions = kind === 'props' && ['map', 'omit'].includes(row.mode) ? renderValues(row, from, to) : null
+  /** 规则收起时仍可辨认源和目标。 */
+  const title = row.from
+    ? `${row.from} ${usesTarget(row) ? `→ ${row.to || '待选择'}` : `· ${modes[row.mode]}`}`
+    : `新${kindLabel}规则`
+  return disclosure(
+    id,
+    'rule-item',
+    element('span', { className: 'rule-summary', text: title }),
+    element('div', { className: 'rule-body' }, [
+      element('div', { className: 'rule-fields' }, fields),
+      ...[recommendation, reason, conditions].filter(Boolean),
+      ...(row.mode === 'discard'
+        ? [
+            element('label', { className: 'confirmation' }, [
+              element('input', {
+                type: 'checkbox',
+                checked: row.confirmed,
+                onchange: (event) => updateText(row, 'confirmed', event.target.checked),
+              }),
+              element('span', { text: `确认弃用此${kindLabel}` }),
+            ]),
+          ]
+        : []),
+      element('div', { className: 'rule-footer' }, [
+        button('移除规则', () =>
+          updateRules(() => {
+            state.draft[kind] = state.draft[kind].filter((item) => item !== row)
+          }),
+        ),
+      ]),
+    ]),
+  )
+}
+
+/**
+ * 绘制一项条件补值。
+ * @param row 正在编辑的补值。
+ * @param target 目标组件。
+ * @returns 可折叠的补值控件。
+ */
+const renderDefault = (row, target) => {
+  /** 补值可以和正常映射共用一个目标，彼此充当缺省与显式值。 */
+  const used = new Set(state.draft.defaults.filter((item) => item !== row).map(({ prop }) => prop))
+  /** 目标属性须有可配置的字面量类型。 */
+  const candidates = target.props.filter((prop) => supportsLiteral(prop) && !used.has(prop.name))
+  /** 根据目标成员的真实接口生成值输入。 */
+  const prop = candidates.find(({ name }) => name === row.prop)
+  const id = `rule-${row.key}`
+  return disclosure(
+    id,
+    'rule-item',
+    element('span', { className: 'rule-summary', text: row.prop || '新目标属性补值' }),
+    element('div', { className: 'rule-body' }, [
+      element('div', { className: 'rule-fields' }, [
+        field(
+          '补值目标属性',
+          choice(
+            `${id}-prop`,
+            candidates.map(({ name }) => [name, name]),
+            row.prop,
+            (value) => {
+              updateRules(() => {
+                row.prop = value
+                row.value = ''
+              })
+            },
+            '选择目标属性',
+          ),
+        ),
+        field(
+          '补充值',
+          literalControl(`${id}-value`, prop, row.value, (value) => updateText(row, 'value', value)),
+        ),
+      ]),
+      element('div', { className: 'rule-footer' }, [
+        button('移除补值', () =>
+          updateRules(() => {
+            state.draft.defaults = state.draft.defaults.filter((item) => item !== row)
+          }),
+        ),
+      ]),
+    ]),
+  )
+}
+
+/** 刷新折叠标题的配置进度，保留正在填写的输入框。 */
+const renderSectionCoverage = () => {
+  /** 计数和实际启用的组件对一致。 */
+  const { source, target } = context()
+  if (!source || !target) return
+  for (const kind of Object.keys(sections)) {
+    /** 只统计完成值校验的规则。 */
+    const { configured, total } = ruleCoverage(kind, state.draft[kind], source, target)
+    byId(`${kind}-count`).textContent = `已配置 ${configured} / ${total} 项`
+  }
+}
+
+/** 绘制映射分类和各分类的草稿。 */
+const renderRules = () => {
+  /** 可编辑的规则由组件对的接口决定。 */
+  const { source, target, catalog } = context()
+  if (!source || !target) {
+    byId('rule-sections').replaceChildren(element('p', { className: 'muted', text: '加载组件接口后配置映射。' }))
+    return
+  }
+  /** 接口快照自带的同名候选按当前组件对应用。 */
+  const hints = catalog.suggestions[`${source.name}/${target.name}`]
+  byId('rule-sections').replaceChildren(
+    ...Object.entries(sections).map(([kind, label]) => {
+      /** 映射和补值使用各自的名称过滤。 */
+      const rows = state.draft[kind]
+      const isDefault = kind === 'defaults'
+      /** 同名关系在点击前也会按草稿重新计算。 */
+      const suggestions = isDefault ? [] : sameNameSuggestions(kind, rows, source, target, hints)
+      /** 只有还有源接口时才可以创建映射。 */
+      const available = isDefault
+        ? target.props.some((prop) => supportsLiteral(prop) && !rows.some((row) => row.prop === prop.name))
+        : source[kind].some(({ name }) => !rows.some(({ from }) => from === name))
+      return disclosure(
+        kind,
+        'rule-section',
+        element('span', { className: 'rule-summary', text: label }),
+        element('div', { className: 'rule-list' }, [
+          element('div', { className: 'rule-actions' }, [
+            button(
+              isDefault ? '添加补值' : `添加${memberKinds[kind]}规则`,
+              () => {
+                /** 新增项位于已配置规则上方。 */
+                const row = newRow(kind)
+                updateRules(() => rows.unshift(row), `rule-${row.key}-${isDefault ? 'prop' : 'from'}`)
+              },
+              { disabled: !available },
+            ),
+            ...(!isDefault
+              ? [
+                  button(
+                    `采用同名建议${suggestions.length ? `（${suggestions.length}）` : ''}`,
+                    () => {
+                      updateRules(() =>
+                        rows.unshift(...sameNameSuggestions(kind, rows, source, target, hints).map((row) => newRow(kind, row))),
+                      )
+                    },
+                    { disabled: !suggestions.length, 'aria-label': `采用${memberKinds[kind]}同名建议` },
+                  ),
+                ]
+              : []),
+          ]),
+          ...rows.map((row) => (isDefault ? renderDefault(row, target) : renderMemberRule(kind, row, source, target))),
+        ]),
+        '',
+      )
+    }),
+  )
+  renderSectionCoverage()
+}
+
+/** 校验映射组并刷新示例代码和保存状态。 */
+const renderOutput = () => {
+  /** 预览和保存使用同一份校验通过的数据。 */
+  const { source, target, catalog } = context()
+  const feedback = byId('group-feedback')
+  state.output = null
+  if (source && target) {
+    try {
+      state.output = serializeGroup(state.draft, catalog, source, target)
+      feedback.textContent = state.dirty ? '校验通过，编辑尚未保存。' : '规则校验通过。'
+      feedback.dataset.state = 'ok'
+    } catch (error) {
+      feedback.textContent = error.message
+      feedback.dataset.state = 'error'
+    }
+  } else {
+    feedback.textContent = ''
+  }
+  /** 规则总数包含正在填写的草稿项。 */
+  const count = Object.keys(sections).reduce((total, kind) => total + state.draft[kind].length, 0)
+  byId('rule-count').textContent = source && target ? `${count} 条规则` : ''
+  renderWorkspaceControls()
+
+  /** 指定组件对的示例可在同一目录中独立切换。 */
+  const examples = (catalog?.examples ?? []).filter((sample) => sample.source === source?.name && sample.target === target?.name)
+  /** 恢复浏览时，当前目录可能已经更新了示例。 */
+  if (state.sample < 0 || state.sample >= examples.length) state.sample = 0
+  const sample = byId('preview-example')
+  fillSelect(
+    sample,
+    examples.map(({ label }, index) => [String(index), label]),
+    examples.length ? String(state.sample) : '',
+    examples.length ? undefined : '通用接口示例',
+  )
+  sample.disabled = examples.length < 2
+
+  /** 草稿有错误时保留提示，待补齐字段后显示结果。 */
+  const preview = state.output ? previewExample(state.output, source, target, examples[state.sample]) : null
+  byId('before-code').textContent = preview?.before ?? '等待配置映射规则'
+  byId('after-code').textContent = preview?.after ?? '通过校验后显示示例'
+  byId('json-preview').textContent = state.output ? JSON.stringify(state.output, null, 2) : '通过校验后显示映射 JSON'
+  byId('preview-issues').hidden = !preview?.issues.length
+  byId('preview-issue-list').replaceChildren(...(preview?.issues ?? []).map((text) => element('li', { text })))
+}
+
+/** 同步选择区、组件对照、规则和预览。 */
+const render = () => {
+  renderSelection()
+  renderInterfaces()
+  renderRules()
+  renderOutput()
+  renderFileList()
+  renderLegacyList()
+}
+
+/**
+ * 从静态地址读取一个版本化的接口目录。
+ * @param url 组件接口快照地址。
+ * @param optional 是否允许本机生成的目录尚不存在。
+ * @returns 可加入目录列表的组件接口。
+ */
+const readCatalog = async (url, optional = false) => {
+  /** 本机全量快照按需生成。 */
+  const response = await fetch(url)
+  if (optional && response.status === 404) return null
+  if (!response.ok) throw new Error(`无法读取 ${url.pathname.split('/').at(-1)}。`)
+  /** 页面只使用通过校验的组件契约。 */
+  const catalog = normalizeCatalog(await response.json())
+  return {
+    catalog,
+    title: catalog.label || url.pathname.split('/').at(-1),
+    origin: optional ? `本机全量目录 · ${catalog.components.length} 个组件` : catalog.demo ? '示例接口目录' : '已发布的接口目录',
+  }
+}
+
+/**
+ * 从站点自己的目录读取已发布的接口快照。
+ */
+const loadPublishedCatalogs = async () => {
+  /** 相对路径支持 GitHub Pages 的项目子目录。 */
+  const directory = new URL('../catalogs/', import.meta.url)
+  if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
+    try {
+      /** 默认使用本机安装包生成的全量接口。 */
+      const installed = await readCatalog(new URL('installed.local.json', directory), true)
+      if (installed) state.catalogs.push(installed)
+    } catch (error) {
+      catalogFeedback(`本机全量接口无法读取。 ${error.message}`, true)
+    }
+  }
+  try {
+    /** 清单固定列出可发布的快照文件。 */
+    const response = await fetch(new URL('index.json', directory))
+    if (!response.ok) throw new Error('无法读取已发布的接口清单。')
+    const files = await response.json()
+    if (!Array.isArray(files) || files.some((file) => typeof file !== 'string' || !/^[\w.-]+\.json$/.test(file))) {
+      throw new Error('站点接口清单格式无效。')
+    }
+
+    /** 单个快照变更或缺失时仍可用其它版本。 */
+    const results = await Promise.allSettled(files.map((file) => readCatalog(new URL(file, directory))))
+    for (const result of results) {
+      if (result.status === 'fulfilled') state.catalogs.push(result.value)
+    }
+    if (results.some((result) => result.status === 'rejected'))
+      catalogFeedback('部分已发布的接口无法读取，可加载本地 JSON。', true)
+  } catch (error) {
+    catalogFeedback(error.message, true)
+  }
+  if (state.catalogIndex < 0 && state.catalogs.length) selectCatalog(0)
+  else renderSelection()
+}
+
+/**
+ * 在侧栏报告本地目录操作结果。
+ * @param message 简短反馈。
+ * @param error 是否为错误。
+ * @param results 批量操作的逐项结果。
+ */
+const directoryFeedback = (message, error = false, results = []) => {
+  /** 列表状态与组件接口导入分开展示。 */
+  const feedback = byId('directory-feedback')
+  feedback.textContent = message
+  feedback.hidden = !message
+  feedback.dataset.state = error ? 'error' : 'ok'
+  const list = byId('operation-results')
+  list.replaceChildren(...results.map((text) => element('li', { text })))
+  list.hidden = !results.length
+}
+
+/** 同步目录权限、保存状态和正在运行的本地操作。 */
+const renderWorkspaceControls = () => {
+  /** 目录写入能力取决于浏览器和当前站点上下文。 */
+  const supported = supportsRuleDirectory()
+  const { directory, directoryLoading, readAccess, writeAccess, busy } = state
+  const directoryBusy = busy || directoryLoading
+  const name = byId('directory-name')
+  name.textContent = directory
+    ? `${directory.name}${writeAccess ? '' : ' · 待授权'}${state.directoryRemembered ? '' : ' · 仅本次可用'}`
+    : '未选择保存目录'
+  const choose = byId('choose-directory')
+  choose.textContent = directory ? '更换目录' : '选择目录'
+  choose.disabled = directoryBusy || !supported
+  byId('authorize-directory').hidden = !directory || writeAccess
+  byId('authorize-directory').disabled = directoryBusy
+  byId('refresh-files').disabled = directoryBusy || !readAccess
+  byId('save-group').disabled = directoryBusy || !supported || !state.output
+  byId('import-rules').disabled = directoryBusy || !supported
+  byId('load-catalog').disabled = busy
+  byId('new-group').disabled = busy || state.catalogIndex < 0
+  byId('migrate-legacy').disabled = directoryBusy || !supported
+  /** 文件操作完成前不接受同时编辑同一草稿。 */
+  byId('catalog-panel').inert = busy
+  byId('rules-panel').inert = busy
+  for (const control of document.querySelectorAll('button.file-entry')) control.disabled = busy
+  const activeName = state.activeFile?.name ?? (state.activeLegacy ? '旧草稿' : '新建规则')
+  byId('active-file').textContent = `${activeName}${state.dirty ? ' · 未保存' : ''}`
+}
+
+/** 展示实际目录中的文件，每份文件都可以独立打开。 */
+const renderFileList = () => {
+  /** 文件名作为身份，同组件对也能存在多份规则。 */
+  const items = state.files.map((file) => {
+    const details = file.error ?? `${file.group.label} · ${file.group.source} → ${file.group.target}`
+    const contents = [
+      element('span', { className: 'file-entry-name', text: file.name }),
+      element('span', { className: 'file-entry-details', text: details }),
+    ]
+    const item = file.error
+      ? element('div', { className: 'file-entry' }, contents)
+      : element(
+          'button',
+          {
+            type: 'button',
+            className: 'file-entry',
+            disabled: state.busy,
+            'aria-current': String(state.activeFile?.name === file.name),
+            onclick: () => runWorkspaceAction(() => openSavedFile(file.name)),
+          },
+          contents,
+        )
+    return element('li', {}, [item])
+  })
+
+  /** 目录为空或尚未授权时提示对应的操作。 */
+  const placeholder = !supportsRuleDirectory()
+    ? '请用支持目录授权的桌面 Chrome 或 Edge 打开 HTTPS 或 localhost 页面。'
+    : state.directoryLoading
+      ? '正在恢复保存目录。'
+      : !state.directory
+        ? '选择目录后会显示其中的规则文件。'
+        : state.readAccess
+          ? '此目录暂无规则文件。'
+          : '重新授权后可读取文件列表。'
+  byId('saved-files').replaceChildren(...(items.length ? items : [element('li', { className: 'muted', text: placeholder })]))
+}
+
+/** 保留尚未写入文件的旧稿，供手动恢复。 */
+const renderLegacyList = () => {
+  byId('legacy-panel').hidden = !state.legacy.length
+  byId('legacy-files').replaceChildren(
+    ...state.legacy.map((entry) =>
+      element('li', {}, [
+        element(
+          'button',
+          {
+            className: 'file-entry',
+            type: 'button',
+            disabled: state.busy,
+            onclick: () => runWorkspaceAction(() => openLegacyDraft(entry)),
+          },
+          [
+            element('span', {
+              className: 'file-entry-name',
+              text: entry.group.draft.label || entry.group.draft.id || '未命名草稿',
+            }),
+            element('span', {
+              className: 'file-entry-details',
+              text: `${entry.group.source} → ${entry.group.target} · 编辑后可保存`,
+            }),
+          ],
+        ),
+      ]),
+    ),
+  )
+}
+
+/**
+ * 展示一次需要做出选择的本地操作。
+ * @param title 对话框标题。
+ * @param description 对话框说明。
+ * @param choices 从左到右的操作选项。
+ * @param cancelValue 按 Escape 时返回的安全选项。
+ * @returns 用户选中的选项值。
+ */
+const askWorkspace = (title, description, choices, cancelValue) => {
+  /** 对话框使用原生焦点约束，按钮保留用户交互授权。 */
+  const dialog = byId('workspace-dialog')
+  byId('dialog-title').textContent = title
+  byId('dialog-description').textContent = description
+  return new Promise((resolve) => {
+    /** 点击后立即回到发起操作，保留目录授权所需的用户激活。 */
+    const finish = (value) => {
+      dialog.oncancel = null
+      dialog.close()
+      resolve(value)
+    }
+    byId('dialog-actions').replaceChildren(
+      ...choices.map(([value, text]) => button(text, () => finish(value), { autofocus: value === cancelValue })),
+    )
+    dialog.oncancel = (event) => {
+      event.preventDefault()
+      finish(cancelValue)
+    }
+    dialog.showModal()
+  })
+}
+
+/**
+ * 串行处理本地文件和草稿切换，共享错误反馈。
+ * @param action 本次操作。
+ */
+const runWorkspaceAction = async (action) => {
+  if (state.busy) return
+  state.busy = true
+  renderWorkspaceControls()
+  try {
+    await action()
+  } catch (error) {
+    if (error.name !== 'AbortError') directoryFeedback(error.message, true)
+  } finally {
+    state.busy = false
+    renderWorkspaceControls()
+  }
+}
+
+/**
+ * 读取所选目录的权限和当前文件，供打开、刷新及启动恢复共用。
+ * @param directory 目录句柄。
+ * @returns 跟随此目录的文件列表和授权状态。
+ */
+const inspectDirectory = async (directory) => {
+  const readAccess = (await directory.queryPermission({ mode: 'read' })) === 'granted'
+  const writeAccess = (await directory.queryPermission({ mode: 'readwrite' })) === 'granted'
+  return { directory, readAccess, writeAccess, files: readAccess ? await listRuleFiles(directory) : [] }
+}
+
+/** 重新读取当前目录，更新文件列表中显示的磁盘内容。 */
+const refreshFiles = async () => {
+  if (!state.directory) return
+  Object.assign(state, await inspectDirectory(state.directory))
+  renderFileList()
+  renderWorkspaceControls()
+}
+
+/**
+ * 使用用户选中的目录句柄，并记住它供下次打开网页。
+ * @param directory 已选择的目录。
+ */
+const adoptDirectory = async (directory) => {
+  Object.assign(state, await inspectDirectory(directory))
+  state.legacyOffered = false
+  renderFileList()
+  try {
+    await directorySetting(directory)
+    state.directoryRemembered = true
+  } catch {
+    state.directoryRemembered = false
+  }
+  renderWorkspaceControls()
+}
+
+/** 恢复上次选择的目录，权限失效时由用户重新授权。 */
+const restoreDirectory = async () => {
+  try {
+    if (!supportsRuleDirectory()) return
+    const directory = await directorySetting()
+    if (!directory) return
+    Object.assign(state, await inspectDirectory(directory))
+    /** 恢复已选目录后，继续通过侧栏处理遗留草稿。 */
+    state.legacyOffered = true
+  } catch (error) {
+    directoryFeedback(`无法打开上次的目录。 ${error.message}`, true)
+  } finally {
+    state.directoryLoading = false
+    renderFileList()
+    renderWorkspaceControls()
+  }
+}
+
+/**
+ * 更新侧栏并报告已经完成的写入，列表刷新失败时也保留写入结果。
+ * @param message 写入结果。
+ * @param error 批处理内是否有错误。
+ * @param results 批量操作明细。
+ */
+const reportFileWrites = async (message, error = false, results = []) => {
+  try {
+    await refreshFiles()
+    directoryFeedback(message, error, results)
+  } catch (failure) {
+    directoryFeedback(`${message} 文件列表刷新失败。 ${failure.message}`, true, results)
+  }
+}
+
+/** 在用户触发的保存、导入或授权操作中取得可写目录。 */
+const writableDirectory = async () => {
+  if (!supportsRuleDirectory()) throw new Error('文件保存需要支持目录授权的桌面 Chrome 或 Edge。')
+  /** 首次授权通过目录选择器，此后使用已有的同一目录句柄。 */
+  if (!state.directory) {
+    await adoptDirectory(await pickRuleDirectory())
+    if (state.writeAccess) return state.directory
+  }
+  if ((await state.directory.requestPermission({ mode: 'readwrite' })) !== 'granted') {
+    await refreshFiles()
+    throw new Error('保存目录需要读写权限。')
+  }
+  state.readAccess = true
+  state.writeAccess = true
+  return state.directory
+}
+
+/**
+ * 查找版本和组件身份都符合的接口目录。
+ * @param sourceName 源组件名。
+ * @param targetName 目标组件名。
+ * @param tsVersion TS UI 版本。
+ * @param tdVersion TD UI 版本。
+ * @param demo 旧版草稿原来使用的目录类别。
+ * @returns 可以解析此规则的候选目录。
+ */
+const matchingContexts = (sourceName, targetName, tsVersion, tdVersion, demo = false) =>
+  state.catalogs
+    .flatMap(({ catalog }, index) => {
+      if (catalog.versions[packages.source] !== tsVersion || catalog.versions[packages.target] !== tdVersion) return []
+      /** 规则也可能来自只发布部分组件的快照。 */
+      const source = catalog.components.find(({ name, side }) => name === sourceName && side === 'source')
+      const target = catalog.components.find(({ name, side }) => name === targetName && side === 'target')
+      return source && target ? [{ catalog, index, source, target }] : []
+    })
+    .sort(
+      (left, right) =>
+        Number(left.catalog.demo !== demo) - Number(right.catalog.demo !== demo) ||
+        right.catalog.components.length - left.catalog.components.length,
+    )
+
+/**
+ * 在目录中找到并校验可用的规则组。
+ * @param group 已解析的规则。
+ * @returns 编辑草稿和组件目录，缺少对应目录时返回 null。
+ */
+const prepareRule = (group) => {
+  /** 同版本的不同快照可能包含不同的接口范围。 */
+  let failure
+  for (const entry of matchingContexts(
+    group.source,
+    group.target,
+    group.versions[packages.source],
+    group.versions[packages.target],
+  )) {
+    try {
+      const { draft } = restoreMappingGroup(group, entry.catalog, entry.source, entry.target)
+      return { ...entry, draft }
+    } catch (error) {
+      failure ??= error
+    }
+  }
+  if (failure) throw failure
+  return null
+}
+
+/**
+ * 为缺少接口的规则文件说明需要加载的版本。
+ * @param group 规则组数据。
+ * @returns 可显示的错误。
+ */
+const missingCatalog = (group) =>
+  new Error(
+    `请先加载包含 ${group.source}、${group.target} 的接口目录，版本为 TS UI ${group.versions[packages.source]}、TD UI ${group.versions[packages.target]}。`,
+  )
+
+/**
+ * 将已校验的文件内容置入编辑器。
+ * @param file 磁盘上的文件内容及规则组。
+ * @param prepared 已匹配的目录与草稿。
+ */
+const editSavedFile = (file, prepared) => {
+  state.catalogIndex = prepared.index
+  state.selection = { source: prepared.source.name, target: prepared.target.name }
+  beginDraft({ draft: prepared.draft, file })
+}
+
+/**
+ * 读取文件的完整规则，并使用与它匹配的组件版本。
+ * @param name 当前目录中的规则文件名。
+ * @returns 文件和已匹配的规则草稿。
+ */
+const readPreparedFile = async (name) => {
+  /** 以磁盘上的当前内容为准。 */
+  const file = await readRuleFile(state.directory, name)
+  if (!file) {
+    await refreshFiles()
+    throw new Error(`文件 ${name} 已不存在。`)
+  }
+  const group = parseRuleFile(file.text)
+  if (name !== `${group.id}.json`) throw new Error('文件名与规则标识不一致，可通过导入规则保存为正确的名称。')
+  const prepared = prepareRule(group)
+  if (!prepared) throw missingCatalog(group)
+  return { file: { name, text: file.text, group }, prepared }
+}
+
+/**
+ * 将新建或导入的规则写入目录，并处理同名文件。
+ * @param directory 保存目录。
+ * @param group 要写入的规则。
+ * @returns 写入的文件，跳过时返回 null。
+ */
+const placeRule = async (directory, group) => {
+  /** 副本只更改本次保存的数据。 */
+  let candidate = group
+  while (true) {
+    const name = `${candidate.id}.json`
+    const current = await readRuleFile(directory, name)
+    /** 文件系统可能将大小写不同的名称解析到同一个文件。 */
+    const differentName = current && current.name !== name
+    /** 导入覆盖当前文件时也保护尚未保存的编辑。 */
+    const editing = state.activeFile?.name === name && state.dirty
+    if (current || editing) {
+      const choice = await askWorkspace(
+        '同名规则文件',
+        `${current?.name ?? name} 已在当前目录使用。${editing ? '覆盖会放弃当前文件未保存的修改。' : ''}`,
+        [...(differentName ? [] : [['overwrite', '覆盖']]), ['copy', '另存为副本'], ['skip', '跳过']],
+        'skip',
+      )
+      if (choice === 'skip') return null
+      if (choice === 'copy') {
+        candidate = { ...candidate, id: await nextCopyId(directory, group.id) }
+        continue
+      }
+    }
+    /** 确认期间出现新的磁盘变化时重新检查冲突。 */
+    const saved = await writeRuleFile(directory, candidate, current?.text ?? null)
+    if (saved) return saved
+  }
+}
+
+/**
+ * 保存当前已打开的文件，并保护工作台外发生的磁盘改动。
+ * @param directory 保存目录。
+ * @param group 当前编辑的规则组。
+ * @returns 保存后的文件，取消或重新加载时返回 null。
+ */
+const saveOpenedFile = async (directory, group) => {
+  const { name, text } = state.activeFile
+  while (true) {
+    const current = await readRuleFile(directory, name)
+    if (current && current.name !== name) throw new Error(`磁盘文件已更名为 ${current.name}，请核对文件名后刷新列表。`)
+    const expected = current?.text ?? null
+    if (expected !== text) {
+      const choice = await askWorkspace(
+        '文件已在外部更改',
+        current ? `${name} 的磁盘内容与打开时不同。` : `${name} 已不在目录中，可以重新保存。`,
+        [...(current ? [['reload', '重新加载']] : []), ['overwrite', current ? '确认覆盖' : '重新保存'], ['cancel', '继续编辑']],
+        'cancel',
+      )
+      if (choice === 'cancel') return null
+      if (choice === 'reload') {
+        const { file, prepared } = await readPreparedFile(name)
+        editSavedFile(file, prepared)
+        directoryFeedback(`已重新加载 ${name}。`)
+        return null
+      }
+    }
+    const saved = await writeRuleFile(directory, group, expected)
+    if (saved) return saved
+  }
+}
+
+/**
+ * 尝试清理已落盘的旧缓存，并刷新待恢复列表。
+ * @param entry 旧草稿条目。
+ * @returns 清理后该条目是否已移除。
+ */
+const clearMigratedDraft = (entry) => {
+  try {
+    removeLegacyDraft(entry)
+  } catch {
+    return false
+  }
+  state.legacy = readLegacyDrafts()
+  renderLegacyList()
+  return !state.legacy.some(({ key }) => key === entry.key)
+}
+
+/** 将当前通过校验的草稿保存到实际文件。 */
+const saveCurrent = async () => {
+  if (!state.output) throw new Error('请先补全规则中的校验项。')
+  /** 在用户点击保存的操作里获取目录权限。 */
+  const directory = await writableDirectory()
+  const group = state.output
+  const saved = state.activeFile ? await saveOpenedFile(directory, group) : await placeRule(directory, group)
+  if (!saved) return false
+
+  /** 只有文件落盘后才清除未保存状态。 */
+  state.activeFile = saved
+  state.draft.id = saved.group.id
+  byId('group-id').value = saved.group.id
+  state.dirty = false
+  const cleared = !state.activeLegacy || clearMigratedDraft(state.activeLegacy)
+  state.activeLegacy = null
+  renderSelection()
+  renderOutput()
+  await reportFileWrites(`已保存 ${saved.name}。${cleared ? '' : '旧草稿仍可在待迁移列表中查看。'}`, !cleared)
+  return true
+}
+
+/** 离开当前编辑时，保留选择继续编辑和先保存的机会。 */
+const allowWorkspaceChange = async () => {
+  if (!state.dirty) return true
+  const choice = await askWorkspace(
+    '有未保存的修改',
+    '先保存当前规则，或放弃修改后继续切换。',
+    [
+      ['discard', '放弃修改'],
+      ['save', '保存并切换'],
+      ['stay', '继续编辑'],
+    ],
+    'stay',
+  )
+  if (choice === 'save') return saveCurrent()
+  return choice === 'discard'
+}
+
+/**
+ * 从文件导航打开准确的一份规则。
+ * @param name 文件名。
+ */
+const openSavedFile = async (name) => {
+  if (state.activeFile?.name === name) return
+  await publishedCatalogs
+  const initial = await readPreparedFile(name)
+  const checkAgain = state.dirty
+  if (!(await allowWorkspaceChange())) return
+  const { file, prepared } = checkAgain ? await readPreparedFile(name) : initial
+  editSavedFile(file, prepared)
+  directoryFeedback(`已打开 ${name}。`)
+}
+
+/**
+ * 选择旧草稿的版本目录，保留不完整的规则供继续填写。
+ * @param entry 旧版记录。
+ */
+const openLegacyDraft = async (entry) => {
+  await publishedCatalogs
+  const { source, target, draft } = entry.group
+  const [prepared] = matchingContexts(source, target, entry.tsVersion, entry.tdVersion, entry.demo)
+  if (!prepared) throw new Error(`请先加载包含 ${source}、${target} 的旧草稿对应版本目录。`)
+  if (!(await allowWorkspaceChange())) return
+  state.catalogIndex = prepared.index
+  state.selection = { source, target }
+  beginDraft({ draft, legacy: entry })
+  directoryFeedback('已打开旧草稿。保存成功后会清理对应的旧记录。')
+}
+
+/**
+ * 保存后更新被导入覆盖的活动文件。
+ * @param saved 导入或迁移的文件写入结果。
+ */
+const syncReplacedFile = (saved) => {
+  if (saved.name !== state.activeFile?.name) return
+  const prepared = prepareRule(saved.group)
+  if (prepared) editSavedFile(saved, prepared)
+  else beginDraft()
+}
+
+/**
+ * 将选中的映射组复制到目录，分别报告每个结果。
+ * @param files 文件输入控件选中的规则文件。
+ */
+const importRules = async (files) => {
+  /** 用户还未选目录时通过另一个点击完成系统授权。 */
+  const granted = state.directory && (await state.directory.queryPermission({ mode: 'readwrite' })) === 'granted'
+  if (!granted) {
+    const choice = await askWorkspace(
+      '导入到保存目录',
+      '选择或授权保存目录后，将所选规则复制到该目录。',
+      [
+        ['continue', state.directory ? '授权并导入' : '选择目录并导入'],
+        ['cancel', '取消'],
+      ],
+      'cancel',
+    )
+    if (choice === 'cancel') return
+  }
+  const directory = await writableDirectory()
+  await publishedCatalogs
+
+  /** 每个条目独立校验和写入，失败时继续处理下一份。 */
+  const results = []
+  let imported = 0
+  let skipped = 0
+  let failed = 0
+  for (const file of files) {
+    try {
+      const group = parseRuleFile(await file.text())
+      /** 已加载相应版本时，复用组件契约校验。 */
+      prepareRule(group)
+      const saved = await placeRule(directory, group)
+      if (!saved) {
+        skipped++
+        results.push(`${file.name} · 已跳过`)
+        continue
+      }
+      syncReplacedFile(saved)
+      results.push(`${file.name} · 已保存为 ${saved.name}`)
+      imported++
+    } catch (error) {
+      failed++
+      results.push(`${file.name} · ${error.message}`)
+    }
+  }
+  await reportFileWrites(`已导入 ${imported} 份规则，跳过 ${skipped} 份，${failed} 份有错误。`, failed > 0, results)
+  await offerLegacyMigration()
+}
+
+/**
+ * 根据旧记录生成能用现有迁移器读取的规则。
+ * @param entry 旧草稿记录。
+ * @returns 通过校验的映射组。
+ */
+const serializeLegacy = (entry) => {
+  const { source, target, draft } = entry.group
+  /** 优先用原来的目录类型，也支持同版本的全量目录。 */
+  let failure
+  for (const candidate of matchingContexts(source, target, entry.tsVersion, entry.tdVersion, entry.demo)) {
+    try {
+      return serializeGroup(draft, candidate.catalog, candidate.source, candidate.target)
+    } catch (error) {
+      failure ??= error
+    }
+  }
+  if (failure) throw failure
+  throw new Error(`请先加载包含 ${source}、${target} 的旧草稿对应版本目录。`)
+}
+
+/** 批量迁移已确认的旧草稿，保留仍需完善的记录。 */
+const migrateLegacyDrafts = async () => {
+  const directory = await writableDirectory()
+  await publishedCatalogs
+  const results = []
+  let migrated = 0
+  let failed = 0
+  for (const entry of [...state.legacy]) {
+    const name = entry.group.draft.label || entry.group.draft.id || '未命名草稿'
+    try {
+      const saved = await placeRule(directory, serializeLegacy(entry))
+      if (!saved) {
+        results.push(`${name} · 已跳过`)
+        continue
+      }
+      syncReplacedFile(saved)
+      const cleared = clearMigratedDraft(entry)
+      if (cleared) migrated++
+      else failed++
+      if (state.activeLegacy?.key === entry.key) state.activeLegacy = null
+      results.push(`${name} · 已保存为 ${saved.name}${cleared ? '' : '，旧记录仍待清理'}`)
+    } catch (error) {
+      failed++
+      results.push(`${name} · 待完善。 ${error.message}`)
+    }
+  }
+  renderLegacyList()
+  await reportFileWrites(`已迁移 ${migrated} 份草稿，尚有 ${state.legacy.length} 份待处理。`, failed > 0, results)
+}
+
+/**
+ * 目录首次授权或手动迁移时，先确认如何处理旧草稿。
+ * @param manual 是否为用户主动发起的迁移。
+ */
+const offerLegacyMigration = async (manual = false) => {
+  if (!state.legacy.length || (!manual && (!state.writeAccess || state.legacyOffered))) return
+  state.legacyOffered = true
+  const action = await askWorkspace(
+    '迁移旧草稿',
+    `浏览器里还有 ${state.legacy.length} 份旧草稿。确认后会将已完成的规则写入保存目录。`,
+    [
+      ['migrate', '迁移旧草稿'],
+      ['later', '稍后'],
+    ],
+    'later',
+  )
+  if (action === 'migrate') await migrateLegacyDrafts()
+}
+
+/**
+ * 导入接口目录，已编辑的规则可继续在当前目录中使用。
+ * @param file 浏览器文件选择器返回的文件。
+ */
+const importCatalog = async (file) => {
+  if (!file) return
+  try {
+    const catalog = normalizeCatalog(JSON.parse(await file.text()))
+    state.catalogs.push({ catalog, title: catalog.label || file.name, origin: `本地文件 · ${file.name}` })
+    if (!state.activeFile && !state.dirty) selectCatalog(state.catalogs.length - 1)
+    else renderSelection()
+    catalogFeedback(`已加载 ${catalog.components.length} 个组件。`)
+  } catch (error) {
+    catalogFeedback(error instanceof SyntaxError ? '接口文件的 JSON 格式无效。' : error.message, true)
+  }
+}
+
+byId('load-catalog').addEventListener('click', () => byId('catalog-file').click())
+byId('catalog-file').addEventListener('change', (event) => {
+  const file = event.target.files[0]
+  event.target.value = ''
+  return runWorkspaceAction(() => importCatalog(file))
+})
+byId('import-rules').addEventListener('click', () => byId('rule-file-input').click())
+byId('rule-file-input').addEventListener('change', (event) => {
+  const files = [...event.target.files]
+  event.target.value = ''
+  if (files.length) return runWorkspaceAction(() => importRules(files))
+})
+byId('save-group').addEventListener('click', () =>
+  runWorkspaceAction(async () => {
+    if (await saveCurrent()) await offerLegacyMigration()
+  }),
+)
+byId('choose-directory').addEventListener('click', () =>
+  runWorkspaceAction(async () => {
+    /** 取消选择时保留原先选中的文件和草稿。 */
+    const changing = Boolean(state.directory)
+    if (changing && !(await allowWorkspaceChange())) return
+    await adoptDirectory(await pickRuleDirectory())
+    if (changing) beginDraft()
+    directoryFeedback(`已选择目录 ${state.directory.name}。`)
+    await offerLegacyMigration()
+  }),
+)
+byId('authorize-directory').addEventListener('click', () =>
+  runWorkspaceAction(async () => {
+    await writableDirectory()
+    await refreshFiles()
+    directoryFeedback(`已授权目录 ${state.directory.name}。`)
+    await offerLegacyMigration()
+  }),
+)
+byId('refresh-files').addEventListener('click', () =>
+  runWorkspaceAction(async () => {
+    await refreshFiles()
+    directoryFeedback('已更新文件列表。')
+  }),
+)
+byId('migrate-legacy').addEventListener('click', () => runWorkspaceAction(() => offerLegacyMigration(true)))
+byId('new-group').addEventListener('click', () =>
+  runWorkspaceAction(async () => {
+    if (await allowWorkspaceChange()) beginDraft()
+  }),
+)
+byId('reset-group').addEventListener('click', () =>
+  runWorkspaceAction(async () => {
+    if (!(await allowWorkspaceChange())) return
+    if (state.activeFile) {
+      const { file, prepared } = await readPreparedFile(state.activeFile.name)
+      editSavedFile(file, prepared)
+    } else beginDraft()
+  }),
+)
+byId('catalog-select').addEventListener('change', (event) => {
+  const next = Number(event.target.value)
+  event.target.value = String(state.catalogIndex)
+  return runWorkspaceAction(async () => {
+    if (await allowWorkspaceChange()) {
+      selectCatalog(next)
+      catalogFeedback('')
+    }
+  })
+})
+for (const side of ['source', 'target', 'reference']) {
+  byId(`${side}-filter`).addEventListener('input', () => renderComponentSelect(side))
+}
+for (const side of ['source', 'target']) {
+  byId(`${side}-component`).addEventListener('change', (event) => {
+    const next = event.target.value
+    event.target.value = state.selection[side]
+    if (!next) return
+    return runWorkspaceAction(async () => {
+      if (!(await allowWorkspaceChange())) return
+      state.selection[side] = next
+      if (side === 'source') {
+        const { catalog } = context()
+        state.selection.target = targetForSource(catalog, next)
+      }
+      beginDraft()
+      catalogFeedback('')
+    })
+  })
+}
+byId('reference-component').addEventListener('change', (event) => {
+  updateText(state.draft, 'reference', event.target.value)
+  renderInterfaces()
+})
+byId('interface-tabs').addEventListener('click', (event) => {
+  const kind = event.target.closest('[data-kind]')?.dataset.kind
+  if (!kind) return
+  state.kind = kind
+  renderInterfaces()
+})
+for (const key of ['label', 'id']) {
+  byId(`group-${key}`).addEventListener('input', (event) => updateText(state.draft, key, event.target.value))
+}
+byId('preview-example').addEventListener('change', (event) => {
+  state.sample = Number(event.target.value)
+  renderOutput()
+})
+window.addEventListener('beforeunload', (event) => {
+  if (!state.dirty) return
+  event.preventDefault()
+  event.returnValue = ''
+})
+beginDraft()
+/** 规则文件打开前等待已发布的接口和本机目录就绪。 */
+const publishedCatalogs = loadPublishedCatalogs()
+await Promise.all([publishedCatalogs, restoreDirectory()])

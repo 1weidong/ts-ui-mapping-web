@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="对照组件接口、配置迁移规则并保存到本地文件。" />
+    <title>组件映射工作台</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./assets/editor.css" />
+    <script type="module" src="./src/editor.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="frame topbar-inner">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <h1>组件映射工作台</h1>
+        </div>
+        <div class="top-actions">
+          <button id="load-catalog" class="button" type="button">加载组件接口</button>
+          <input id="catalog-file" type="file" accept=".json,application/json" hidden />
+          <button id="import-rules" class="button" type="button">导入规则</button>
+          <input id="rule-file-input" type="file" accept=".json,application/json" multiple hidden />
+          <button id="save-group" class="button primary" type="button" disabled>保存</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="frame layout">
+      <section id="catalog-panel" class="panel catalog-panel" aria-labelledby="catalog-heading">
+        <div class="panel-heading">
+          <h2 id="catalog-heading">组件与版本</h2>
+          <span id="catalog-origin" class="catalog-origin" hidden></span>
+        </div>
+        <div class="selection-grid">
+          <label class="field" for="catalog-select">
+            <span>组件接口目录</span>
+            <select id="catalog-select" disabled>
+              <option>正在读取目录</option>
+            </select>
+          </label>
+          <div class="field">
+            <label for="source-component">源组件 <span class="library-name">TS UI</span></label>
+            <input id="source-filter" type="search" aria-label="搜索源组件" placeholder="搜索组件名" autocomplete="off" hidden />
+            <select id="source-component" disabled></select>
+          </div>
+          <div class="field">
+            <label for="target-component">目标组件 <span class="library-name">TD UI</span></label>
+            <input
+              id="target-filter"
+              type="search"
+              aria-label="搜索目标组件"
+              placeholder="搜索组件名"
+              autocomplete="off"
+              hidden
+            />
+            <select id="target-component" disabled></select>
+          </div>
+          <div id="reference-field" class="field" hidden>
+            <label for="reference-component"
+              >对照组件 <span id="reference-library" class="library-name">Element Plus</span></label
+            >
+            <input
+              id="reference-filter"
+              type="search"
+              aria-label="搜索对照组件"
+              placeholder="搜索组件名"
+              autocomplete="off"
+              hidden
+            />
+            <select id="reference-component"></select>
+          </div>
+        </div>
+        <p id="catalog-feedback" class="feedback" role="status" hidden></p>
+      </section>
+
+      <div class="workspace">
+        <div class="workspace-sidebar">
+          <nav class="panel files-panel" aria-labelledby="files-heading">
+            <div class="panel-heading">
+              <h2 id="files-heading">已保存文件</h2>
+              <button id="new-group" class="button compact" type="button" disabled>新建规则</button>
+            </div>
+            <div class="directory-toolbar">
+              <span id="directory-name" class="muted">未选择保存目录</span>
+              <div class="directory-actions">
+                <button id="choose-directory" class="button compact" type="button">选择目录</button>
+                <button id="authorize-directory" class="button compact" type="button" hidden>重新授权</button>
+                <button id="refresh-files" class="button compact" type="button" disabled>刷新</button>
+              </div>
+            </div>
+            <p id="directory-feedback" class="feedback" role="status" hidden></p>
+            <ul id="operation-results" class="file-results" hidden></ul>
+            <ul id="saved-files" class="file-list"></ul>
+          </nav>
+
+          <section id="legacy-panel" class="panel files-panel" aria-labelledby="legacy-heading" hidden>
+            <div class="panel-heading">
+              <h2 id="legacy-heading">待迁移草稿</h2>
+              <button id="migrate-legacy" class="button compact" type="button">迁移旧草稿</button>
+            </div>
+            <ul id="legacy-files" class="file-list"></ul>
+          </section>
+
+          <aside class="panel interface-panel" aria-labelledby="interface-heading">
+            <div class="panel-heading">
+              <h2 id="interface-heading">接口对照</h2>
+            </div>
+            <div id="interface-tabs" class="tabs" role="group" aria-label="接口类别">
+              <button type="button" data-kind="props" aria-pressed="true">属性</button>
+              <button type="button" data-kind="slots" aria-pressed="false">插槽</button>
+              <button type="button" data-kind="events" aria-pressed="false">事件</button>
+            </div>
+            <div id="interfaces" class="interfaces">
+              <p class="muted">选择组件后查看接口。</p>
+            </div>
+          </aside>
+        </div>
+
+        <section id="rules-panel" class="panel rules-panel" aria-labelledby="rules-heading">
+          <div class="panel-heading">
+            <div class="rule-title">
+              <h2 id="rules-heading">映射规则</h2>
+              <span id="active-file" class="muted">新建规则</span>
+            </div>
+            <button id="reset-group" class="button compact" type="button" disabled>重置编辑</button>
+          </div>
+          <div class="group-identifiers">
+            <label class="field" for="group-label">
+              <span>规则组名称</span>
+              <input id="group-label" type="text" autocomplete="off" />
+            </label>
+            <label class="field" for="group-id">
+              <span>规则标识</span>
+              <input id="group-id" class="mono" type="text" autocomplete="off" spellcheck="false" maxlength="80" />
+            </label>
+          </div>
+          <div id="rule-sections" class="rule-sections"></div>
+          <div class="rules-footer">
+            <p id="group-feedback" class="feedback" role="status"></p>
+            <span id="rule-count" class="muted"></span>
+          </div>
+        </section>
+      </div>
+
+      <details class="panel output-panel" open>
+        <summary class="panel-heading disclosure">
+          <h2>示例预览</h2>
+        </summary>
+        <div class="output-body">
+          <div class="preview-toolbar">
+            <label class="field" for="preview-example">
+              <span>示例场景</span>
+              <select id="preview-example" disabled></select>
+            </label>
+            <p class="muted">在本地迁移器中核对真实 Vue 文件的替换结果。</p>
+          </div>
+          <div class="code-grid">
+            <section>
+              <h3>源组件示例</h3>
+              <pre id="before-code" tabindex="0"></pre>
+            </section>
+            <section>
+              <h3>映射结果</h3>
+              <pre id="after-code" tabindex="0"></pre>
+            </section>
+          </div>
+          <div id="preview-issues" class="preview-issues" hidden>
+            <h3>待核对项</h3>
+            <ul id="preview-issue-list"></ul>
+          </div>
+          <details class="json-preview">
+            <summary>查看映射 JSON</summary>
+            <pre id="json-preview" tabindex="0"></pre>
+          </details>
+        </div>
+      </details>
+    </main>
+    <dialog id="workspace-dialog" class="workspace-dialog" aria-labelledby="dialog-title" aria-describedby="dialog-description">
+      <h2 id="dialog-title"></h2>
+      <p id="dialog-description"></p>
+      <div id="dialog-actions" class="dialog-actions"></div>
+    </dialog>
+  </body>
+</html>
