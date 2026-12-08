@@ -94,38 +94,13 @@ const checkedValue = (raw, prop, description, allowUnresolved = false) => {
   return value
 }
 
-/** 以同一份校验规则将有效源值转为下拉项的键。 */
-export const sourceValueKey = (raw, prop) => {
+/** 以同一份校验规则将有效字面量转为下拉项的键。 */
+export const literalValueKey = (raw, prop) => {
   try {
     return JSON.stringify(checkedValue(raw, prop, prop.name, true))
   } catch {
     return undefined
   }
-}
-
-/** 按模板属性名收集已用于替换组件的源值。 */
-export const reservedSourceValues = (rows, source) => {
-  const reserved = new Map()
-  const props = new Map(source.props.map((prop) => [prop.name, prop]))
-  for (const row of rows) {
-    if (row.mode !== 'replace') continue
-    const prop = props.get(row.from)
-    if (!prop) continue
-    const keys = reserved.get(prop.attribute) ?? new Set()
-    for (const { from } of row.entries ?? []) {
-      const key = sourceValueKey(from, prop)
-      if (key !== undefined) keys.add(key)
-    }
-    reserved.set(prop.attribute, keys)
-  }
-  return reserved
-}
-
-/** 替换命中的值暂时退出常规映射，取消替换时可恢复当前编辑内容。 */
-export const availableValueEntries = (row, prop, reserved) => {
-  const entries = row.entries ?? []
-  if (!reserved?.size || !['map', 'omit'].includes(row.mode)) return entries
-  return entries.filter(({ from }) => !reserved.has(sourceValueKey(from, prop)))
 }
 
 /**
@@ -146,10 +121,9 @@ const discard = (row, description) => {
  * @param source 源组件。
  * @param target 目标组件。
  * @param catalog 可用的组件接口目录。
- * @param reserved 已用于替换组件的源值。
  * @returns 可导出的接口映射。
  */
-const serializeMembers = (rows, kind, source, target, catalog, reserved = kind === 'props' ? reservedSourceValues(rows, source) : null) => {
+const serializeMembers = (rows, kind, source, target, catalog) => {
   /** 属性按最终模板属性名占用，插槽和事件按公开名称占用。 */
   const fromKeys = new Set()
   const toKeys = new Set()
@@ -164,12 +138,7 @@ const serializeMembers = (rows, kind, source, target, catalog, reserved = kind =
     /** 属性别名可能对应同一个模板属性。 */
     const fromKey = from.attribute ?? from.name
     const replaces = kind === 'props' && row.mode === 'replace'
-    const taken = reserved?.get(fromKey)
-    const entries = availableValueEntries(row, from, taken)
-    if (taken?.size && !entries.length && ['map', 'omit'].includes(row.mode)) {
-      const options = literalOptions(from)
-      if (row.entries?.length || (options.length && options.every((value) => taken.has(value)))) return null
-    }
+    const entries = row.entries ?? []
     if (!replaces) {
       if (fromKeys.has(fromKey)) throw new Error(`源${memberKinds[kind]} ${from.name} 已有映射。`)
       fromKeys.add(fromKey)
@@ -225,7 +194,7 @@ const serializeMembers = (rows, kind, source, target, catalog, reserved = kind =
       throw new Error(`${from.name} 的值映射包含重复源值。`)
     }
     return { from: from.name, to: to.name, mode: 'map', values }
-  }).filter(Boolean)
+  })
 }
 
 /**
@@ -264,12 +233,11 @@ export const ruleCoverage = (kind, rows, source, target, catalog) => {
   /** 同一个模板接口只计算一次。 */
   const keys = new Map(members.map((member) => [member.name, member.attribute ?? member.name]))
   const configured = new Set()
-  const reserved = kind === 'props' ? reservedSourceValues(rows, source) : null
 
   for (const row of rows) {
     try {
       /** 复用导出校验，单条未完成规则不会影响其它规则的计数。 */
-      const [rule] = isDefault ? serializeDefaults([row], target) : serializeMembers([row], kind, source, target, catalog, reserved)
+      const [rule] = isDefault ? serializeDefaults([row], target) : serializeMembers([row], kind, source, target, catalog)
       if (rule) configured.add(keys.get(isDefault ? rule.prop : rule.from))
     } catch {
       continue
