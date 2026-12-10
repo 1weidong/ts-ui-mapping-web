@@ -4,7 +4,7 @@
   "demo": true,
   "versions": {
     "@tapstitch/ts-ui": "1.0.349",
-    "@tapstitch/td-ui": "2.0.1"
+    "@tapstitch/td-ui": "2.0.2"
   },
   "referenceVersion": "2.11.9",
   "components": [

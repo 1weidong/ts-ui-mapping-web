@@ -4,7 +4,7 @@
   "demo": false,
   "versions": {
     "@tapstitch/ts-ui": "1.0.349",
-    "@tapstitch/td-ui": "2.0.1"
+    "@tapstitch/td-ui": "2.0.2"
   },
   "referenceVersion": "2.11.9",
   "components": [
@@ -17846,7 +17846,8 @@
             "sm"
           ],
           "defaultValue": {
-            "state": "absent"
+            "state": "known",
+            "value": "xs"
           }
         },
         {
@@ -17891,22 +17892,29 @@
       "side": "target",
       "props": [
         {
-          "name": "size",
+          "name": "defaultValue",
           "origin": "声明",
           "required": false,
           "deprecated": false,
-          "attribute": "size",
-          "type": "\"xs\" | \"sm\"",
-          "kinds": [
-            "string"
-          ],
-          "values": [
-            "xs",
-            "sm"
-          ],
+          "attribute": "default-value",
+          "type": "\"indeterminate\" | NoInfer<T>",
+          "kinds": [],
+          "values": [],
           "defaultValue": {
-            "state": "known",
-            "value": "xs"
+            "state": "absent"
+          }
+        },
+        {
+          "name": "modelValue",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "model-value",
+          "type": "\"indeterminate\" | NoInfer<T> | null",
+          "kinds": [],
+          "values": [],
+          "defaultValue": {
+            "state": "absent"
           }
         },
         {
@@ -17926,6 +17934,126 @@
           }
         },
         {
+          "name": "parent",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "parent",
+          "type": "boolean",
+          "kinds": [
+            "boolean"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": false
+          }
+        },
+        {
+          "name": "value",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "value",
+          "type": "AcceptableValue",
+          "kinds": [],
+          "values": [],
+          "defaultValue": {
+            "state": "absent"
+          }
+        },
+        {
+          "name": "id",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "id",
+          "type": "string",
+          "kinds": [
+            "string"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "absent"
+          }
+        },
+        {
+          "name": "trueValue",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "true-value",
+          "type": "T",
+          "kinds": [],
+          "values": [],
+          "defaultValue": {
+            "state": "absent"
+          }
+        },
+        {
+          "name": "falseValue",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "false-value",
+          "type": "T",
+          "kinds": [],
+          "values": [],
+          "defaultValue": {
+            "state": "absent"
+          }
+        },
+        {
+          "name": "name",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "name",
+          "type": "string",
+          "kinds": [
+            "string"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "absent"
+          }
+        },
+        {
+          "name": "required",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "required",
+          "type": "boolean",
+          "kinds": [
+            "boolean"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": false
+          }
+        },
+        {
+          "name": "size",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "size",
+          "type": "\"xs\" | \"sm\"",
+          "kinds": [
+            "string"
+          ],
+          "values": [
+            "xs",
+            "sm"
+          ],
+          "defaultValue": {
+            "state": "known",
+            "value": "xs"
+          }
+        },
+        {
           "name": "validation",
           "origin": "声明",
           "required": false,
@@ -17942,6 +18070,67 @@
           "defaultValue": {
             "state": "known",
             "value": "none"
+          }
+        },
+        {
+          "name": "label",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "label",
+          "type": "string",
+          "kinds": [
+            "string"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "absent"
+          }
+        },
+        {
+          "name": "description",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "description",
+          "type": "string",
+          "kinds": [
+            "string"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "absent"
+          }
+        },
+        {
+          "name": "message",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "message",
+          "type": "string",
+          "kinds": [
+            "string"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "absent"
+          }
+        },
+        {
+          "name": "infoIcon",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "info-icon",
+          "type": "boolean",
+          "kinds": [
+            "boolean"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": false
           }
         },
         {
@@ -17968,10 +18157,46 @@
           "origin": "发布类型",
           "required": false,
           "deprecated": false,
+          "signature": "(props: { modelValue: T | \"indeterminate\"; state: boolean | \"indeterminate\"; }): unknown"
+        },
+        {
+          "name": "label",
+          "origin": "发布类型",
+          "required": false,
+          "deprecated": false,
           "signature": "(): unknown"
+        },
+        {
+          "name": "description",
+          "origin": "发布类型",
+          "required": false,
+          "deprecated": false,
+          "signature": "(): unknown"
+        },
+        {
+          "name": "message",
+          "origin": "发布类型",
+          "required": false,
+          "deprecated": false,
+          "signature": "(): unknown"
+        },
+        {
+          "name": "info",
+          "origin": "发布类型",
+          "required": false,
+          "deprecated": false,
+          "signature": "(props: { disabled: boolean; }): unknown"
         }
       ],
-      "events": []
+      "events": [
+        {
+          "name": "update:model-value",
+          "origin": "发布类型",
+          "required": false,
+          "deprecated": false,
+          "signature": "(value: \"indeterminate\" | T): any"
+        }
+      ]
     },
     {
       "name": "TdCheckboxGroup",
@@ -48473,6 +48698,162 @@
     },
     {
       "name": "TdSlider",
+      "side": "target",
+      "props": [
+        {
+          "name": "modelValue",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "model-value",
+          "type": "number",
+          "kinds": [
+            "number"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": 0
+          }
+        },
+        {
+          "name": "min",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "min",
+          "type": "number",
+          "kinds": [
+            "number"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": 0
+          }
+        },
+        {
+          "name": "max",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "max",
+          "type": "number",
+          "kinds": [
+            "number"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": 100
+          }
+        },
+        {
+          "name": "step",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "step",
+          "type": "number",
+          "kinds": [
+            "number"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": 1
+          }
+        },
+        {
+          "name": "layout",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "layout",
+          "type": "\"horizontal\" | \"vertical\"",
+          "kinds": [
+            "string"
+          ],
+          "values": [
+            "horizontal",
+            "vertical"
+          ],
+          "defaultValue": {
+            "state": "known",
+            "value": "horizontal"
+          }
+        },
+        {
+          "name": "state",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "state",
+          "type": "\"default\" | \"hover\" | \"disable\" | \"dragging\"",
+          "kinds": [
+            "string"
+          ],
+          "values": [
+            "default",
+            "hover",
+            "disable",
+            "dragging"
+          ],
+          "defaultValue": {
+            "state": "known",
+            "value": "default"
+          }
+        },
+        {
+          "name": "fillMode",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "fill-mode",
+          "type": "\"from-min\" | \"from-zero\"",
+          "kinds": [
+            "string"
+          ],
+          "values": [
+            "from-min",
+            "from-zero"
+          ],
+          "defaultValue": {
+            "state": "known",
+            "value": "from-min"
+          }
+        },
+        {
+          "name": "class",
+          "origin": "声明",
+          "required": false,
+          "deprecated": false,
+          "attribute": "class",
+          "type": "ClassValue",
+          "kinds": [
+            "boolean",
+            "string"
+          ],
+          "values": [],
+          "defaultValue": {
+            "state": "known",
+            "value": false
+          }
+        }
+      ],
+      "slots": [],
+      "events": [
+        {
+          "name": "update:model-value",
+          "origin": "发布类型",
+          "required": false,
+          "deprecated": false,
+          "signature": "(value: number): any"
+        }
+      ]
+    },
+    {
+      "name": "TdSliderField",
       "side": "target",
       "props": [
         {
