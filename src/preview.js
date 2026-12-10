@@ -118,7 +118,9 @@ export const previewExample = (group, source, target, example, catalog) => {
       continue
     }
     /** 值映射只转换已配置的示例字面量。 */
-    const next = row.mode === 'map' ? row.values.find(({ from }) => Object.is(from, value))?.to : value
+    const entry = row.mode === 'map' ? row.values.find(({ from }) => Object.is(from, value)) : undefined
+    if (entry?.omit) continue
+    const next = row.mode === 'map' ? entry?.to : value
     /** 类型未知的透传需要在实际项目进一步验证。 */
     const prop = output.props.find(({ name }) => name === row.to)
     if (next === undefined) issues.push(`${name} 缺少示例值 ${JSON.stringify(value)} 的映射`)

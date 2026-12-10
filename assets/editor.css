@@ -650,7 +650,8 @@ button.file-entry:hover,
   justify-self: center;
 }
 .mapping-row > .field > span,
-.value-row[data-mode='map'] > .field > span {
+.value-row[data-mode='map'] > .field > span,
+.value-target > .field > span {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -713,11 +714,6 @@ button.file-entry:hover,
   color: var(--success);
   background-color: #eef7f2;
   border-color: #c7e1d2;
-}
-.rule-entry[data-mode='omit'] .rule-mode select {
-  color: #75501d;
-  background-color: #fff9ee;
-  border-color: #f2d8b0;
 }
 .rule-entry[data-mode='discard'] .rule-mode select {
   color: var(--error);
@@ -853,8 +849,16 @@ button.file-entry:hover,
 .value-row[data-listed] {
   grid-template-columns: minmax(0, 1fr) 18px minmax(0, 1fr);
 }
-.value-row:is([data-mode='omit'], [data-mode='component'], [data-mode='replace']) {
+.value-row:is([data-mode='component'], [data-mode='replace']) {
   grid-template-columns: minmax(0, 1fr) max-content;
+}
+.value-target {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+.value-target > .field + .field {
+  flex: 1;
 }
 .value-source {
   display: grid;
@@ -867,7 +871,7 @@ button.file-entry:hover,
   font-size: 0.875rem;
   overflow-wrap: anywhere;
 }
-.value-row:is([data-mode='omit'], [data-mode='component'], [data-mode='replace']) .button {
+.value-row:is([data-mode='component'], [data-mode='replace']) .button {
   margin-bottom: 3px;
 }
 .rules-footer {

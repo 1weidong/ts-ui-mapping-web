@@ -8,6 +8,7 @@ const schemaVersion = 1
 const componentSchemaVersion = 2
 const replacementSchemaVersion = 3
 const replacementDefaultsSchemaVersion = 4
+const valueOmissionSchemaVersion = 5
 
 /**
  * 检查映射组标识能否作为本地规则文件名。
@@ -145,10 +146,12 @@ const serializeMembers = (rows, kind, source, target, catalog) => {
     }
     if (row.mode === 'discard') return discard(row, `${description}（${from.name}）`)
 
-    if (kind === 'props' && ['omit', 'component', 'replace'].includes(row.mode)) {
-      const omit = row.mode === 'omit'
+    const omit = row.mode === 'omit' ||
+      (row.mode === 'map' && entries.length > 0 && entries.every(({ omit }) => omit))
+    if (kind === 'props' && (omit || ['component', 'replace'].includes(row.mode))) {
       const condition = omit ? '省略条件' : '组件替换条件'
-      if (omit && (!row.reason.trim() || !entries.length)) {
+      const reason = omit ? row.reason?.trim() : undefined
+      if (omit && (!reason || !entries.length)) {
         throw new Error(`省略 ${from.name} 时需要填写原因和对应的旧值。`)
       }
       if (!entries.length) throw new Error(`请为 ${from.name} 选择触发组件替换的源值。`)
@@ -169,7 +172,7 @@ const serializeMembers = (rows, kind, source, target, catalog) => {
         const defaults = serializeDefaults(row.defaults ?? [], replacement)
         return { from: from.name, mode: 'replace', target: row.to, values, ...(defaults.length ? { defaults } : {}) }
       }
-      return { from: from.name, mode: row.mode, values, ...(omit ? { reason: row.reason.trim() } : {}) }
+      return { from: from.name, mode: omit ? 'omit' : row.mode, values, ...(omit ? { reason } : {}) }
     }
 
     /** 目标接口必须在当前目标组件的快照中。 */
@@ -185,15 +188,20 @@ const serializeMembers = (rows, kind, source, target, catalog) => {
     if (row.mode === 'forward') return { from: from.name, to: to.name, mode: 'forward' }
     if (!entries.length) throw new Error(`请添加 ${from.name} 的值映射。`)
 
-    /** 同一个源值只能指向一个目标值。 */
-    const values = entries.map((entry) => ({
-      from: checkedValue(entry.from, from, `${from.name} 的源值`, true),
-      to: checkedValue(entry.to, to, `${to.name} 的目标值`),
-    }))
+    const hasOmits = entries.some(({ omit }) => omit)
+    const reason = hasOmits ? row.reason?.trim() : undefined
+    if (hasOmits && !reason) throw new Error(`弃用 ${from.name} 的值时需要填写原因。`)
+    /** 同一个源值只能配置一次处理方式。 */
+    const values = entries.map((entry) => {
+      const value = checkedValue(entry.from, from, `${from.name} 的源值`, true)
+      return entry.omit
+        ? { from: value, omit: true }
+        : { from: value, to: checkedValue(entry.to, to, `${to.name} 的目标值`) }
+    })
     if (new Set(values.map((entry) => entry.from)).size !== values.length) {
       throw new Error(`${from.name} 的值映射包含重复源值。`)
     }
-    return { from: from.name, to: to.name, mode: 'map', values }
+    return { from: from.name, to: to.name, mode: 'map', values, ...(hasOmits ? { reason } : {}) }
   })
 }
 
@@ -271,16 +279,19 @@ export const serializeGroup = (draft, catalog, source, target) => {
   const hasReplacementDefaults = props.some((row) => row.mode === 'replace' && row.defaults?.length)
   const hasReplacements = props.some(({ mode }) => mode === 'replace')
   const hasGroupCondition = props.some(({ mode }) => mode === 'component')
+  const hasMixedValueMappings = props.some(({ mode, values }) => mode === 'map' && values.some(({ omit }) => omit))
   if (hasReplacements && hasGroupCondition) throw new Error('请将旧的整组替换条件改为可选择目标组件的规则。')
 
   return {
-    schemaVersion: hasReplacementDefaults
-      ? replacementDefaultsSchemaVersion
-      : hasReplacements
-        ? replacementSchemaVersion
-        : hasGroupCondition
-          ? componentSchemaVersion
-          : schemaVersion,
+    schemaVersion: hasMixedValueMappings
+      ? valueOmissionSchemaVersion
+      : hasReplacementDefaults
+        ? replacementDefaultsSchemaVersion
+        : hasReplacements
+          ? replacementSchemaVersion
+          : hasGroupCondition
+            ? componentSchemaVersion
+            : schemaVersion,
     id,
     label,
     source: source.name,
@@ -318,7 +329,8 @@ const restoreDefaults = (rows) => {
  * @returns 可用于编辑的草稿。
  */
 export const mappingDraft = (group) => {
-  if (![schemaVersion, componentSchemaVersion, replacementSchemaVersion, replacementDefaultsSchemaVersion].includes(group?.schemaVersion)) {
+  const supportsValueOmission = group?.schemaVersion === valueOmissionSchemaVersion
+  if (!supportsValueOmission && ![schemaVersion, componentSchemaVersion, replacementSchemaVersion, replacementDefaultsSchemaVersion].includes(group?.schemaVersion)) {
     throw new Error('规则组格式版本不受支持。')
   }
   if (!isMappingId(group.id) || typeof group.label !== 'string' || !group.label.trim()) {
@@ -374,16 +386,16 @@ export const mappingDraft = (group) => {
       if (!['forward', 'map', 'omit', 'discard', 'component', 'replace'].includes(row.mode)) {
         throw new Error(`属性 ${row.from ?? ''} 的处理方式无效。`)
       }
-      if (row.mode === 'component' && group.schemaVersion !== componentSchemaVersion) {
-        throw new Error('组件替换条件需要使用规则组格式版本 2。')
+      if (row.mode === 'component' && !supportsValueOmission && group.schemaVersion !== componentSchemaVersion) {
+        throw new Error('组件替换条件需要使用规则组格式版本 2 或 5。')
       }
       if (row.mode === 'replace') {
-        if (![replacementSchemaVersion, replacementDefaultsSchemaVersion].includes(group.schemaVersion) ||
+        if ((!supportsValueOmission && ![replacementSchemaVersion, replacementDefaultsSchemaVersion].includes(group.schemaVersion)) ||
           typeof row.target !== 'string' || !row.target.trim()) {
-          throw new Error('可选择目标组件的替换规则需要目标组件和规则组格式版本 3 或 4。')
+          throw new Error('可选择目标组件的替换规则需要目标组件和规则组格式版本 3、4 或 5。')
         }
-        if (Object.hasOwn(row, 'defaults') && group.schemaVersion !== replacementDefaultsSchemaVersion) {
-          throw new Error('替换组件的补值需要规则组格式版本 4。')
+        if (Object.hasOwn(row, 'defaults') && !supportsValueOmission && group.schemaVersion !== replacementDefaultsSchemaVersion) {
+          throw new Error('替换组件的补值需要规则组格式版本 4 或 5。')
         }
       }
       /** 编辑器中的值条件保留旧值与新值各自的类型。 */
@@ -391,12 +403,19 @@ export const mappingDraft = (group) => {
       if (['map', 'omit', 'component', 'replace'].includes(row.mode) && !values.length) throw new Error(`规则 ${row.from} 需要填写值条件。`)
       const entries =
         row.mode === 'map'
-          ? values.map((pair) => ({ from: editorValue(pair?.from), to: editorValue(pair?.to) }))
+          ? values.map((pair) => {
+              const from = editorValue(pair?.from)
+              if (pair.omit !== true) return { from, to: editorValue(pair.to) }
+              if (!supportsValueOmission || Object.hasOwn(pair, 'to')) {
+                throw new Error(`属性 ${row.from} 的弃用值需要使用规则组格式版本 5，并且只能指定弃用。`)
+              }
+              return { from, to: '', omit: true }
+            })
           : ['omit', 'component', 'replace'].includes(row.mode)
             ? values.map((value) => ({ from: editorValue(value), to: '' }))
             : []
       return {
-        ...restoreRow(row, row.mode),
+        ...restoreRow(row, row.mode === 'map' && entries.every(({ omit }) => omit) ? 'omit' : row.mode),
         ...(row.mode === 'replace' ? { to: row.target, defaults: Object.hasOwn(row, 'defaults') ? restoreDefaults(row.defaults) : [] } : {}),
         entries,
       }

@@ -61,13 +61,12 @@ const modes = {
   map: '按值映射',
   component: '整组替换条件',
   replace: '映射到新组件',
-  omit: '按值省略',
   rename: '映射名称',
   discard: '弃用',
 }
 const isComponentCondition = (mode) => mode === 'component' || mode === 'replace'
-const valueModes = ['map', 'omit', 'component', 'replace']
-const detailLabels = { map: '值映射', component: '组件替换条件', replace: '组件替换条件', omit: '省略条件', discard: '弃用说明' }
+const valueModes = ['map', 'component', 'replace']
+const detailLabels = { map: '值映射', component: '组件替换条件', replace: '组件替换条件', discard: '弃用说明' }
 
 /**
  * 查找页面入口中的控件。
@@ -306,7 +305,7 @@ const newRow = (kind, initial = {}) => ({
 })
 
 /** 原值和目标值都先保留编辑文本，校验时解析数据类型。 */
-const newValue = (from = '', to = '') => ({ key: ++nextKey, from, to })
+const newValue = (from = '', to = '', omit = false) => ({ key: ++nextKey, from, to, omit })
 
 /**
  * 打开一份已读入的规则，或按当前组件对初始化新草稿。
@@ -330,17 +329,22 @@ const beginDraft = ({ draft, file, legacy, demo = false } = {}) => {
     for (const kind of Object.keys(sections)) {
       /** 读到磁盘或旧草稿中的规则时重建控件标识。 */
       state.draft[kind] = (draft[kind] ?? []).map(({ key, entries, ...row }) => {
+        let values = Array.isArray(entries) ? entries.filter(Boolean) : []
+        if (kind === 'props' && row.mode === 'omit') {
+          row.mode = 'map'
+          row.to = ''
+          values = values.map(({ from }) => ({ from, omit: true }))
+        }
         const prop = kind === 'props' && row.mode === 'map' ? source?.props.find(({ name }) => name === row.from) : null
         const listed = literalOptions(prop)
-        let values = Array.isArray(entries) ? entries.filter(Boolean) : []
         if (listed.length) {
           /** 固定选项已覆盖旧草稿中尚未设置目标的空行。 */
           values = values
-            .map(({ from, to }) => ({ from: typeof from === 'string' ? from.trim() : from, to }))
-            .filter(({ from, to }) => to || (from && !listed.includes(from)))
+            .map((entry) => ({ ...entry, from: typeof entry.from === 'string' ? entry.from.trim() : entry.from }))
+            .filter(({ from, to, omit }) => omit || to || (from && !listed.includes(from)))
         }
         const defaults = row.mode === 'replace' ? (row.defaults ?? []).map(({ prop, value }) => newRow('defaults', { prop, value })) : null
-        return newRow(kind, { ...row, entries: values.map(({ from, to }) => newValue(from, to)), ...(defaults ? { defaults } : {}) })
+        return newRow(kind, { ...row, entries: values.map(({ from, to, omit }) => newValue(from, to, omit)), ...(defaults ? { defaults } : {}) })
       })
     }
   } else if (demo && source?.name === 'TsAlert' && target?.name === 'TdAlert') {
@@ -589,15 +593,15 @@ const usedValueKeys = (entries, prop, side, except) =>
  * @param prop 值所属属性。
  * @param current 正在填写的值。
  * @param change 值修改回调。
- * @param options 可选的空值提示及已选择的值。
+ * @param options 可选的空值提示、已选择的值及附加选项。
  * @returns 值控件。
  */
-const literalControl = (id, prop, current, change, { used, placeholder } = {}) => {
+const literalControl = (id, prop, current, change, { used, placeholder, extraChoices = [] } = {}) => {
   const values = literalOptions(prop)
-  if (values.length) {
+  if (values.length || extraChoices.length) {
     return choice(
       id,
-      values.map((value) => [value, selectedLabel(value, used?.has(value))]),
+      [...values.map((value) => [value, selectedLabel(value, used?.has(value))]), ...extraChoices],
       literalValueKey(current, prop) ?? current,
       (value) => {
         change(value)
@@ -619,6 +623,30 @@ const literalControl = (id, prop, current, change, { used, placeholder } = {}) =
     placeholder: !prop && placeholder ? placeholder : textOnly ? '留空文本可填 ""' : '例如 "值" 或 123',
     oninput: (event) => change(event.target.value),
   })
+}
+
+/** 弃用作为处理方式保存，和文本、null 等实际目标值区分。 */
+const renderTargetValue = (id, label, prop, entry, used, change) => {
+  const omitChoice = ['omit', '弃用']
+  const setChoice = (value) => change(value === 'omit' ? '' : value, value === 'omit')
+  if (literalOptions(prop).length || !supportsLiteral(prop)) {
+    return field(label, literalControl(
+      id,
+      prop,
+      entry?.omit ? 'omit' : entry?.to ?? '',
+      setChoice,
+      { used, placeholder: prop ? '未配置' : '先选择目标属性或弃用', extraChoices: [omitChoice] },
+    ))
+  }
+  const modeId = `${id}-mode`
+  return element('div', { className: 'value-target' }, [
+    field(`${label}处理方式`, choice(modeId, [['', '填写值'], omitChoice], entry?.omit ? 'omit' : '', (value) => {
+      setChoice(value)
+      renderRules()
+      byId(modeId)?.focus({ preventScroll: true })
+    })),
+    ...(entry?.omit ? [] : [field(label, literalControl(id, prop, entry?.to ?? '', (value) => change(value, false)))]),
+  ])
 }
 
 const ruleArrow = () => element('span', { className: 'rule-arrow', 'aria-hidden': 'true', text: '→' })
@@ -665,14 +693,15 @@ const renderValues = (row, from, to, listedValues, source, target) => {
   const listed = listedValues.map((sourceValue, index) => {
     let entry = entriesByValue.get(sourceValue)
     const id = `values-${row.key}-option-${index}`
-    const setTarget = (value) => {
-      if (value === '') {
+    const setTarget = (value, omit) => {
+      if (!value && !omit) {
         updateText(row, 'entries', row.entries.filter((item) => item !== entry))
         entry = undefined
       } else if (entry) {
+        entry.omit = omit
         updateText(entry, 'to', value)
       } else {
-        entry = newValue(sourceValue, value)
+        entry = newValue(sourceValue, value, omit)
         updateText(row, 'entries', [...row.entries, entry])
       }
     }
@@ -680,12 +709,13 @@ const renderValues = (row, from, to, listedValues, source, target) => {
     return element('div', { className: 'value-row', 'data-mode': 'map', 'data-listed': 'true' }, [
       element('code', { className: 'value-source', text: selectedLabel(sourceValue, usedSource.has(sourceValue)) }),
       ruleArrow(),
-      field(
+      renderTargetValue(
+        id,
         `源值 ${sourceValue} 的目标值`,
-        literalControl(id, to, entry?.to ?? '', setTarget, {
-          used: usedValueKeys(targetEntries, to, 'to', entry),
-          placeholder: to ? '未配置' : '先选择目标属性',
-        }),
+        to,
+        entry,
+        usedValueKeys(targetEntries, to, 'to', entry),
+        setTarget,
       ),
     ])
   })
@@ -700,11 +730,16 @@ const renderValues = (row, from, to, listedValues, source, target) => {
       ...(row.mode === 'map'
         ? [
             ruleArrow(),
-            field(
+            renderTargetValue(
+              `${id}-to`,
               '目标值',
-              literalControl(`${id}-to`, to, entry.to, (value) => updateText(entry, 'to', value), {
-                used: usedValueKeys(targetEntries, to, 'to', entry),
-              }),
+              to,
+              entry,
+              usedValueKeys(targetEntries, to, 'to', entry),
+              (value, omit) => {
+                entry.omit = omit
+                updateText(entry, 'to', value)
+              },
             ),
           ]
         : []),
@@ -725,7 +760,7 @@ const renderValues = (row, from, to, listedValues, source, target) => {
     ...(!listed.length
       ? [
           button(
-            isComponentCondition(row.mode) ? '添加替换条件' : row.mode === 'omit' ? '添加省略值' : '添加值映射',
+            isComponentCondition(row.mode) ? '添加替换条件' : '添加值映射',
             () => {
               const entry = newValue()
               updateRules(() => row.entries.push(entry), `value-${entry.key}-from`)
@@ -756,9 +791,9 @@ const removeRule = (kind, row) => {
  * @returns 可编辑的映射关系和对应的值条件。
  */
 const renderMemberRule = (kind, row, source, target, hints, components) => {
-  /** 属性支持值映射和省略，插槽及事件使用名称映射。 */
+  /** 属性支持值映射和组件替换，插槽及事件使用名称映射。 */
   const allowedModes = kind === 'props'
-    ? ['forward', 'map', 'replace', 'omit', 'discard', ...(row.mode === 'component' ? ['component'] : [])]
+    ? ['forward', 'map', 'replace', 'discard', ...(row.mode === 'component' ? ['component'] : [])]
     : ['rename', 'discard']
   const usedOrigins = usedMemberKeys(kind, row, 'source', source)
   const usedTargets = usedMemberKeys(kind, row, 'target', target)
@@ -826,7 +861,7 @@ const renderMemberRule = (kind, row, source, target, hints, components) => {
             row.confirmed = false
             if (!usesTarget(row) || replacesComponent) row.to = ''
             if (!convertsOldCondition && (replacesComponent || isComponentCondition(value))) row.entries = []
-            if (value === 'map' && sourceValues.length) row.entries = row.entries.filter(({ to }) => to)
+            if (value === 'map' && sourceValues.length) row.entries = row.entries.filter(({ to, omit }) => to || omit)
             else if (valueModes.includes(value) && !(isComponentCondition(value) && sourceValues.length) && !row.entries.length) {
               row.entries.push(newValue())
             }
@@ -849,7 +884,7 @@ const renderMemberRule = (kind, row, source, target, hints, components) => {
               updateRules(() => {
                 row.to = value
                 if (listedValues.length) {
-                  row.entries = []
+                  row.entries = row.entries.filter(({ omit }) => omit)
                 } else {
                   for (const entry of row.entries) entry.to = ''
                 }
@@ -879,9 +914,10 @@ const renderMemberRule = (kind, row, source, target, hints, components) => {
     }),
   ]
   /** 弃用原因和确认随规则导出。 */
-  const reason = ['omit', 'discard'].includes(row.mode)
+  const omitsValues = row.mode === 'map' && row.entries.some(({ omit }) => omit)
+  const reason = row.mode === 'discard' || omitsValues
     ? field(
-        row.mode === 'discard' ? '弃用原因' : '省略原因',
+        omitsValues ? '值弃用原因' : '弃用原因',
         element('input', {
           id: `${id}-reason`,
           type: 'text',
@@ -916,8 +952,8 @@ const renderMemberRule = (kind, row, source, target, hints, components) => {
         detailsId,
         'rule-details',
         element('span', { text: detailLabels[row.mode] }),
-        element('div', { className: 'rule-detail-body' }, [reason, conditions, defaults, confirmation].filter(Boolean)),
-        { count: conditions && !replacesComponent && (row.mode === 'omit' || !sourceValues.length) ? `${row.entries.length} 项` : undefined, open: false },
+        element('div', { className: 'rule-detail-body' }, [conditions, reason, defaults, confirmation].filter(Boolean)),
+        { count: conditions && !replacesComponent && !sourceValues.length ? `${row.entries.length} 项` : undefined, open: false },
       )
     : null
   return element('li', { className: 'rule-entry', 'data-mode': row.mode }, [
