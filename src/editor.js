@@ -764,13 +764,12 @@ const renderMemberRule = (kind, row, source, target, hints, components) => {
   const usedTargets = usedMemberKeys(kind, row, 'target', target)
   const origins = kind === 'props' ? source.props : source[kind].filter((member) => !usedOrigins.has(memberKey(member)))
   const unusedTargets = target[kind].filter((member) => !usedTargets.has(memberKey(member)))
-  const targets = kind === 'props' ? target.props : unusedTargets
   /** 能够给出具体名称时，将推荐放到第一位，等待用户确认。 */
   const recommended = recommendedTarget(kind, row.from, unusedTargets, hints)
   /** 显示推荐顺序时保持其它选项顺序。 */
   const choices = [
     ...(recommended ? [[recommended, row.to === recommended ? recommended : `${recommended}（推荐）`]] : []),
-    ...targets.filter(({ name }) => name !== recommended).map((member) => [
+    ...target[kind].filter(({ name }) => name !== recommended).map((member) => [
       member.name,
       selectedLabel(member.name, usedTargets.has(memberKey(member))),
     ]),

@@ -1,5 +1,5 @@
 import { scalarKind } from './catalog.js'
-import { acceptsValue } from './mapping.js'
+import { acceptsValue, memberKinds } from './mapping.js'
 
 /**
  * 转义示例代码里的文本和引号。
@@ -134,6 +134,7 @@ export const previewExample = (group, source, target, example, catalog) => {
     newProps.set(prop, value)
   }
 
+  let hasConflict = false
   for (const [kind, origin, mapped] of [
     ['slots', oldSlots, newSlots],
     ['events', oldEvents, newEvents],
@@ -142,15 +143,21 @@ export const previewExample = (group, source, target, example, catalog) => {
       /** 弃用过的示例成员不生成对应的目标接口。 */
       const row = group[kind].find(({ from }) => from === name)
       if (row?.mode === 'discard') continue
-      if (row && output[kind].some(({ name }) => name === row.to)) mapped.set(row.to, content)
-      else if (kind === 'slots' && name === 'default' && output.slots.some(({ name }) => name === 'default'))
-        mapped.set(name, content)
-      else issues.push(`${kind === 'slots' ? '插槽' : '事件'} ${name} 尚无映射规则`)
+      const to = output[kind].find((member) => member.name === row?.to)
+        ?? (kind === 'slots' && name === 'default' ? output.slots.find((member) => member.name === name) : undefined)
+      if (!to) {
+        issues.push(`${memberKinds[kind]} ${name} 尚无映射规则`)
+      } else if (mapped.has(to.name)) {
+        hasConflict = true
+        issues.push(`目标${memberKinds[kind]} ${to.name} 已有其他${kind === 'slots' ? '内容' : '监听器'}`)
+      } else {
+        mapped.set(to.name, content)
+      }
     }
   }
   return {
     before,
-    after: snippet(output, newProps, newSlots, newEvents),
+    after: hasConflict ? before : snippet(output, newProps, newSlots, newEvents),
     issues,
   }
 }

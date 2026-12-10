@@ -124,9 +124,9 @@ const discard = (row, description) => {
  * @returns 可导出的接口映射。
  */
 const serializeMembers = (rows, kind, source, target, catalog) => {
-  /** 属性按最终模板属性名占用，插槽和事件按公开名称占用。 */
+  /** 源属性按模板属性名去重，源插槽和事件按公开名称去重。 */
   const fromKeys = new Set()
-  const toKeys = new Set()
+  const targetPropKeys = new Set()
   const replacementValues = new Map()
 
   return rows.map((row, index) => {
@@ -177,11 +177,11 @@ const serializeMembers = (rows, kind, source, target, catalog) => {
     if (!to || (kind !== 'props' && !/^[\w-]+(?::[\w-]+)*$/.test(to.name))) {
       throw new Error(`${description}需要选择可用的目标${memberKinds[kind]}。`)
     }
-    /** 一个目标接口只能收到一条对应映射。 */
-    const toKey = to.attribute ?? to.name
-    if (toKeys.has(toKey)) throw new Error(`目标${memberKinds[kind]} ${to.name} 已有映射。`)
-    toKeys.add(toKey)
     if (kind !== 'props') return { from: from.name, to: to.name }
+    /** 一个目标属性只能收到一条对应映射。 */
+    const toKey = to.attribute ?? to.name
+    if (targetPropKeys.has(toKey)) throw new Error(`目标属性 ${to.name} 已有映射。`)
+    targetPropKeys.add(toKey)
     if (row.mode === 'forward') return { from: from.name, to: to.name, mode: 'forward' }
     if (!entries.length) throw new Error(`请添加 ${from.name} 的值映射。`)
 
