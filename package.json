@@ -9,8 +9,8 @@
     "export:catalog": "node scripts/export-catalog.mjs"
   },
   "dependencies": {
-    "@tapstitch/td-ui": "2.0.2",
-    "@tapstitch/ts-ui": "1.0.349",
+    "@tapstitch/td-ui": "2.0.9",
+    "@tapstitch/ts-ui": "^3.0.1",
     "element-plus": "2.11.9"
   }
 }

@@ -3,8 +3,8 @@
   "label": "提示条示例",
   "demo": true,
   "versions": {
-    "@tapstitch/ts-ui": "1.0.349",
-    "@tapstitch/td-ui": "2.0.2"
+    "@tapstitch/ts-ui": "3.0.1",
+    "@tapstitch/td-ui": "2.0.9"
   },
   "referenceVersion": "2.11.9",
   "components": [
